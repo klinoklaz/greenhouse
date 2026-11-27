@@ -6,29 +6,30 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
 )
 
 func Cache() *cache {
-	return &globals.Load().Cache
+	return &cfg.Load().Cache
 }
 
 func Server() *server {
-	return &globals.Load().Server
+	return &cfg.Load().Server
 }
 
 func Log() *log {
-	return &globals.Load().Log
+	return &cfg.Load().Log
 }
 
 func Rules() *rules {
-	return &globals.Load().Rules
+	return &cfg.Load().Rules
 }
 
 func Turnstile() *turnstile {
-	return &globals.Load().Turnstile
+	return &cfg.Load().Turnstile
 }
 
 func LoadSimple(target string) error {
@@ -36,7 +37,7 @@ func LoadSimple(target string) error {
 	t, err := url.Parse(target)
 	if err == nil && t.Host != "" && t.Scheme != "" {
 		tmp.Rules.Target.Val = t
-		globals.Store(&tmp)
+		cfg.Store(&tmp)
 		return nil
 	} else if err != nil {
 		return fmt.Errorf("invalid target url: %w", err)
@@ -47,15 +48,28 @@ func LoadSimple(target string) error {
 var savedFilePath string
 
 func LoadFile(file string) error {
-	if file == "" {
+	isReload := file == "" && savedFilePath != ""
+	if isReload {
 		file = savedFilePath
 	} else {
-		savedFilePath = file
+		savedFilePath, _ = filepath.Abs(file)
 	}
 
 	data, err := os.ReadFile(file)
 	if err != nil {
-		return fmt.Errorf("reading config: %w", err)
+		if !isReload || !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("reading config: %w", err)
+		}
+		// re-generate the file
+		f, err := os.OpenFile(file, os.O_CREATE|os.O_RDWR, 0644)
+		if err == nil {
+			defer f.Close()
+			err = Dump(f, false)
+		}
+		if err != nil {
+			err = fmt.Errorf("recreating config: %w", err)
+		}
+		return err
 	}
 
 	var tmp everything
@@ -89,7 +103,6 @@ func LoadFile(file string) error {
 	if tmp.Cache.Capacity <= 0 {
 		tmp.Cache.Capacity = Cache().Capacity
 	}
-
 	if tmp.Server.ListenAddr == "" {
 		tmp.Server.ListenAddr = Server().ListenAddr
 	}
@@ -130,6 +143,6 @@ func LoadFile(file string) error {
 		tmp.Server.FetchTimeout = Server().FetchTimeout
 	}
 
-	globals.Store(&tmp)
+	cfg.Store(&tmp)
 	return nil
 }

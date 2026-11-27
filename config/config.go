@@ -2,10 +2,9 @@ package config
 
 import (
 	"encoding/json"
-	"maps"
+	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -109,17 +108,19 @@ type everything struct {
 
 func (e everything) Clone() everything {
 	cln := e
-	cln.Rules.StatusFilter = slices.Clone(e.Rules.StatusFilter)
-	cln.Rules.VaryHeaders = slices.Clone(e.Rules.VaryHeaders)
 	cln.Rules.Target = e.Rules.Target.Clone()
-	cln.Rules.Targets = maps.Clone(e.Rules.Targets)
-	for k := range cln.Rules.Targets {
+	if e.Rules.Targets != nil {
+		cln.Rules.Targets = make(map[string]urlurl, len(e.Rules.Targets))
+	}
+	for k := range e.Rules.Targets {
 		cln.Rules.Targets[k] = e.Rules.Targets[k].Clone()
 	}
+	cln.Rules.VaryHeaders = slices.Clone(e.Rules.VaryHeaders)
+	cln.Rules.StatusFilter = slices.Clone(e.Rules.StatusFilter)
 	return cln
 }
 
-var globals atomic.Pointer[everything]
+var cfg atomic.Pointer[everything]
 
 var defaults = everything{
 	Cache: cache{
@@ -145,19 +146,19 @@ var defaults = everything{
 }
 
 func init() {
-	globals.Store(&defaults)
+	cfg.Store(&defaults)
 }
 
-func Dump(JSON bool) error {
+func Dump(to io.Writer, JSON bool) error {
 	if JSON {
-		je := json.NewEncoder(os.Stdout)
+		je := json.NewEncoder(to)
 		je.SetEscapeHTML(false)
 		je.SetIndent("", "  ")
-		return je.Encode(globals.Load())
+		return je.Encode(cfg.Load())
 	} else {
-		ye := yaml.NewEncoder(os.Stdout)
+		ye := yaml.NewEncoder(to)
 		defer ye.Close()
 		ye.SetIndent(2)
-		return ye.Encode(globals.Load())
+		return ye.Encode(cfg.Load())
 	}
 }

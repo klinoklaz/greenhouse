@@ -29,7 +29,7 @@ func main() {
 	flag.Parse()
 
 	if configDump != "" {
-		err := config.Dump(configDump == "json")
+		err := config.Dump(os.Stdout, configDump == "json")
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
