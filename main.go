@@ -71,12 +71,13 @@ func main() {
 }
 
 func prepare(targetOrFile string, isSimple, isReload bool) {
-	var err error
+	var load config.LoadFunc
 	if isSimple {
-		err = config.LoadSimple(targetOrFile)
+		load = config.LoadSimple
 	} else {
-		err = config.LoadFile(targetOrFile)
+		load = config.LoadFile
 	}
+	cfg, err := load(targetOrFile)
 
 	logger.Init() // idempotent
 	switch {
@@ -94,4 +95,7 @@ func prepare(targetOrFile string, isSimple, isReload bool) {
 		return
 	}
 	turnstile.Init() // idempotent
+	if cfg != nil {
+		logger.Get().Debug("current config", zap.Any("values", cfg))
+	}
 }

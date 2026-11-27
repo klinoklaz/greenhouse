@@ -32,22 +32,25 @@ func Turnstile() *turnstile {
 	return &cfg.Load().Turnstile
 }
 
-func LoadSimple(target string) error {
+type LoadFunc func(string) (*everything, error)
+
+func LoadSimple(target string) (*everything, error) {
 	tmp := defaults.Clone()
 	t, err := url.Parse(target)
 	if err == nil && t.Host != "" && t.Scheme != "" {
 		tmp.Rules.Target.Val = t
 		cfg.Store(&tmp)
-		return nil
+		// return &tmp guarantees causality
+		return &tmp, nil
 	} else if err != nil {
-		return fmt.Errorf("invalid target url: %w", err)
+		return nil, fmt.Errorf("invalid target url: %w", err)
 	}
-	return fmt.Errorf("incomplete target url: %s", target)
+	return nil, fmt.Errorf("incomplete target url: %s", target)
 }
 
 var savedFilePath string
 
-func LoadFile(file string) error {
+func LoadFile(file string) (*everything, error) {
 	isReload := file == "" && savedFilePath != ""
 	if isReload {
 		file = savedFilePath
@@ -58,7 +61,7 @@ func LoadFile(file string) error {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		if !isReload || !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("reading config: %w", err)
+			return nil, fmt.Errorf("reading config: %w", err)
 		}
 		// re-generate the file
 		f, err := os.OpenFile(file, os.O_CREATE|os.O_RDWR, 0644)
@@ -69,7 +72,7 @@ func LoadFile(file string) error {
 		if err != nil {
 			err = fmt.Errorf("recreating config: %w", err)
 		}
-		return err
+		return cfg.Load(), err
 	}
 
 	var tmp everything
@@ -79,23 +82,23 @@ func LoadFile(file string) error {
 		err = yaml.Unmarshal(data, &tmp)
 	}
 	if err != nil {
-		return fmt.Errorf("parsing config: %w", err)
+		return nil, fmt.Errorf("parsing config: %w", err)
 	}
 
 	// can't switch between single- & multi-target on the fly,
 	// it will change generated hash key
 	if !tmp.Rules.SingleTarget() && !Rules().SingleTarget() {
 		if len(tmp.Rules.Targets) == 0 {
-			return errors.New("no target url provided")
+			return nil, errors.New("no target url provided")
 		}
 		for _, t := range tmp.Rules.Targets {
 			if !t.Valid() {
-				return fmt.Errorf(
+				return nil, fmt.Errorf(
 					"incomplete target url: '%s'", t.Val)
 			}
 		}
 	} else if !tmp.Rules.Target.Valid() {
-		return fmt.Errorf(
+		return nil, fmt.Errorf(
 			"incomplete target url: '%s'", tmp.Rules.Target.Val)
 	}
 
@@ -123,7 +126,7 @@ func LoadFile(file string) error {
 	if cp := tmp.Turnstile.ChallengePage; cp != "" {
 		f, err := os.OpenFile(cp, os.O_RDONLY, 0)
 		if err != nil {
-			return fmt.Errorf(
+			return nil, fmt.Errorf(
 				"unusable custom challenge page: %w", err)
 		}
 		f.Close()
@@ -144,5 +147,5 @@ func LoadFile(file string) error {
 	}
 
 	cfg.Store(&tmp)
-	return nil
+	return &tmp, nil
 }
