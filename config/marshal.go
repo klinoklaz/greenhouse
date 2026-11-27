@@ -38,7 +38,7 @@ type duration struct {
 	Val time.Duration
 }
 
-func (d *duration) Valid() bool {
+func (d *duration) valid() bool {
 	return d.Val > 0
 }
 
@@ -75,7 +75,7 @@ type urlurl struct {
 	Val *url.URL
 }
 
-func (u urlurl) Clone() urlurl {
+func (u urlurl) clone() urlurl {
 	cln := u
 	if u.Val != nil {
 		cln.Val = new(url.URL)
@@ -88,7 +88,7 @@ func (u urlurl) Clone() urlurl {
 	return cln
 }
 
-func (u *urlurl) Valid() bool {
+func (u *urlurl) valid() bool {
 	return u.Val.Host != "" && u.Val.Scheme != ""
 }
 

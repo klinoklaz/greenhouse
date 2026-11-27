@@ -35,7 +35,7 @@ func Turnstile() *turnstile {
 type LoadFunc func(string) (*everything, error)
 
 func LoadSimple(target string) (*everything, error) {
-	tmp := defaults.Clone()
+	tmp := defaults.clone()
 	t, err := url.Parse(target)
 	if err == nil && t.Host != "" && t.Scheme != "" {
 		tmp.Rules.Target.Val = t
@@ -92,12 +92,12 @@ func LoadFile(file string) (*everything, error) {
 			return nil, errors.New("no target url provided")
 		}
 		for _, t := range tmp.Rules.Targets {
-			if !t.Valid() {
+			if !t.valid() {
 				return nil, fmt.Errorf(
 					"incomplete target url: '%s'", t.Val)
 			}
 		}
-	} else if !tmp.Rules.Target.Valid() {
+	} else if !tmp.Rules.Target.valid() {
 		return nil, fmt.Errorf(
 			"incomplete target url: '%s'", tmp.Rules.Target.Val)
 	}
@@ -118,7 +118,7 @@ func LoadFile(file string) (*everything, error) {
 	if tmp.Rules.StatusFilter == nil {
 		tmp.Rules.StatusFilter = Rules().StatusFilter
 	}
-	if !tmp.Turnstile.SessionTTL.Valid() {
+	if !tmp.Turnstile.SessionTTL.valid() {
 		tmp.Turnstile.SessionTTL = Turnstile().SessionTTL
 	}
 
@@ -133,16 +133,16 @@ func LoadFile(file string) (*everything, error) {
 	}
 
 	// not having timeouts doesn't make sense
-	if !tmp.Server.IdleTimeout.Valid() {
+	if !tmp.Server.IdleTimeout.valid() {
 		tmp.Server.IdleTimeout = Server().IdleTimeout
 	}
-	if !tmp.Server.ReadTimeout.Valid() {
+	if !tmp.Server.ReadTimeout.valid() {
 		tmp.Server.ReadTimeout = Server().ReadTimeout
 	}
-	if !tmp.Server.WriteTimeout.Valid() {
+	if !tmp.Server.WriteTimeout.valid() {
 		tmp.Server.WriteTimeout = Server().WriteTimeout
 	}
-	if !tmp.Server.FetchTimeout.Valid() {
+	if !tmp.Server.FetchTimeout.valid() {
 		tmp.Server.FetchTimeout = Server().FetchTimeout
 	}
 
