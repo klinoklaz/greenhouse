@@ -94,7 +94,7 @@ func evict() {
 		for _, i := range list {
 			dupLookup.delete(i.v)
 			delete(pool.data, i.k)
-			if dupLookup.estSize <= goal {
+			if dupLookup.estSize <= int(goal) {
 				break
 			}
 		}
@@ -205,7 +205,7 @@ func Commit(e *Entry, key Hash, admit bool) {
 	}
 	dupLookup.table[e.digest] = append(list, e)
 	// trigger eviction
-	if dupLookup.estSize > config.Cache().Capacity {
+	if dupLookup.estSize > int(config.Cache().Capacity) {
 		go func() { pool.toEvict <- util.VoidVal }()
 	}
 }

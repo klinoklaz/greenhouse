@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"os"
 	"os/signal"
 	"runtime/debug"
@@ -18,12 +19,22 @@ import (
 )
 
 func main() {
-	var configFile, target string
+	var configFile, target, configDump string
 	var debugPort int
 	flag.StringVar(&configFile, "f", "", "Specify a config file")
 	flag.StringVar(&target, "t", "", "Specify a target url")
 	flag.IntVar(&debugPort, "d", 0, "Expose a debug endpoint for pprof")
+	flag.StringVar(&configDump, "g", "",
+		"Generate default config file with specified format (json/yaml)")
 	flag.Parse()
+
+	if configDump != "" {
+		err := config.Dump(configDump == "json")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		return
+	}
 
 	if configFile == "" {
 		prepare(target, true, false)

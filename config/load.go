@@ -9,36 +9,34 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
-
-	"github.com/klinoklaz/greenhouse/util"
 )
 
 func Cache() *cache {
-	return &e.Load().Cache
+	return &globals.Load().Cache
 }
 
 func Server() *server {
-	return &e.Load().Server
+	return &globals.Load().Server
 }
 
 func Log() *log {
-	return &e.Load().Log
+	return &globals.Load().Log
 }
 
 func Rules() *rules {
-	return &e.Load().Rules
+	return &globals.Load().Rules
 }
 
 func Turnstile() *turnstile {
-	return &e.Load().Turnstile
+	return &globals.Load().Turnstile
 }
 
 func LoadSimple(target string) error {
-	tmp := defaultE
+	tmp := defaults.Clone()
 	t, err := url.Parse(target)
 	if err == nil && t.Host != "" && t.Scheme != "" {
 		tmp.Rules.Target.Val = t
-		e.Store(&tmp)
+		globals.Store(&tmp)
 		return nil
 	} else if err != nil {
 		return fmt.Errorf("invalid target url: %w", err)
@@ -88,9 +86,7 @@ func LoadFile(file string) error {
 	}
 
 	// handle optional fields, use default or old value if absent
-	if c := util.ParseByteSize(tmp.Cache.CapacityStr); c > 0 {
-		tmp.Cache.Capacity = c
-	} else {
+	if tmp.Cache.Capacity <= 0 {
 		tmp.Cache.Capacity = Cache().Capacity
 	}
 
@@ -134,6 +130,6 @@ func LoadFile(file string) error {
 		tmp.Server.FetchTimeout = Server().FetchTimeout
 	}
 
-	e.Store(&tmp)
+	globals.Store(&tmp)
 	return nil
 }

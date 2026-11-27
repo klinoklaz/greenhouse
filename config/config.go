@@ -1,80 +1,20 @@
 package config
 
 import (
+	"encoding/json"
+	"maps"
 	"net/http"
 	"net/url"
+	"os"
+	"slices"
 	"sync/atomic"
 	"time"
 
 	"go.yaml.in/yaml/v3"
 )
 
-type duration struct {
-	Val time.Duration
-}
-
-func (d *duration) Valid() bool {
-	return d.Val > 0
-}
-
-// (implements json.Unmarshaler)
-func (d *duration) UnmarshalJSON(data []byte) error {
-	if len(data) < 3 {
-		return nil
-	}
-	data = data[1 : len(data)-1] // unquote
-	pd, err := time.ParseDuration(string(data))
-	if err == nil {
-		d.Val = pd
-	}
-	return err
-}
-
-// (implements yaml.Unmarshaler)
-func (d *duration) UnmarshalYAML(value *yaml.Node) error {
-	pd, err := time.ParseDuration(value.Value)
-	if err == nil {
-		d.Val = pd
-	}
-	return err
-}
-
-type urlurl struct {
-	Val *url.URL
-}
-
-func (u *urlurl) Valid() bool {
-	return u.Val.Host != "" && u.Val.Scheme != ""
-}
-
-// (implements json.Unmarshaler)
-func (u *urlurl) UnmarshalJSON(data []byte) error {
-	if len(data) < 3 {
-		return nil
-	}
-	data = data[1 : len(data)-1]
-	pu, err := url.Parse(string(data))
-	if err == nil {
-		u.Val = pu
-	}
-	return err
-}
-
-// (implements yaml.Unmarshaler)
-func (u *urlurl) UnmarshalYAML(value *yaml.Node) error {
-	if value.Value == "" {
-		return nil
-	}
-	pu, err := url.Parse(value.Value)
-	if err == nil {
-		u.Val = pu
-	}
-	return err
-}
-
 type cache struct {
-	Capacity    int    `json:"-" yaml:"-"` // Max cache size, default 1 GB
-	CapacityStr string `json:"capacity" yaml:"capacity"`
+	Capacity memory `json:"capacity" yaml:"capacity"` // Max cache size
 }
 
 type server struct {
@@ -105,8 +45,6 @@ type turnstile struct {
 	// Users are immune to another challenge in this duration
 	// after completing one
 	SessionTTL duration `json:"session_ttl" yaml:"session_ttl"`
-
-	// TODO: add multi-target support
 }
 
 func (t *turnstile) Enabled() bool {
@@ -169,9 +107,21 @@ type everything struct {
 	Turnstile turnstile `json:"turnstile" yaml:"turnstile"`
 }
 
-var e atomic.Pointer[everything]
+func (e everything) Clone() everything {
+	cln := e
+	cln.Rules.StatusFilter = slices.Clone(e.Rules.StatusFilter)
+	cln.Rules.VaryHeaders = slices.Clone(e.Rules.VaryHeaders)
+	cln.Rules.Target = e.Rules.Target.Clone()
+	cln.Rules.Targets = maps.Clone(e.Rules.Targets)
+	for k := range cln.Rules.Targets {
+		cln.Rules.Targets[k] = e.Rules.Targets[k].Clone()
+	}
+	return cln
+}
 
-var defaultE = everything{
+var globals atomic.Pointer[everything]
+
+var defaults = everything{
 	Cache: cache{
 		Capacity: 1 << 30,
 	},
@@ -195,5 +145,19 @@ var defaultE = everything{
 }
 
 func init() {
-	e.Store(&defaultE)
+	globals.Store(&defaults)
+}
+
+func Dump(JSON bool) error {
+	if JSON {
+		je := json.NewEncoder(os.Stdout)
+		je.SetEscapeHTML(false)
+		je.SetIndent("", "  ")
+		return je.Encode(globals.Load())
+	} else {
+		ye := yaml.NewEncoder(os.Stdout)
+		defer ye.Close()
+		ye.SetIndent(2)
+		return ye.Encode(globals.Load())
+	}
 }

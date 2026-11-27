@@ -22,8 +22,8 @@ func GetRealIP(r *http.Request) string {
 }
 
 // ByteSize turns integer size into human readable string, e.g.
-// 1024 -> 1 KB, 1048576 -> 1 MB, etc.
-func ByteSize(bytes int) (float64, string) {
+// 1024 -> 1KB, 1048576 -> 1MB, etc.
+func ByteSize(bytes int) string {
 	units := [4]string{"B", "KB", "MB", "GB"}
 	size := float64(bytes)
 	var i int
@@ -34,7 +34,7 @@ func ByteSize(bytes int) (float64, string) {
 		i++
 		size /= 1024.
 	}
-	return size, units[i]
+	return strconv.FormatFloat(size, 'f', 2, 64) + units[i]
 }
 
 // ParseByteSize turns string into interger size, e.g.
