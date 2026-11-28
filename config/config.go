@@ -1,18 +1,12 @@
 package config
 
 import (
-	"encoding/json"
-	"io"
 	"net/http"
 	"net/url"
 	"slices"
 	"sync/atomic"
 	"time"
-
-	"go.yaml.in/yaml/v3"
 )
-
-// NOTE: see manual.go for descriptions
 
 type cache struct {
 	Capacity memory `json:"capacity" yaml:"capacity"`
@@ -112,18 +106,4 @@ var defaults = everything{
 
 func init() {
 	cfg.Store(&defaults)
-}
-
-func Dump(to io.Writer, JSON bool) error {
-	if JSON {
-		je := json.NewEncoder(to)
-		je.SetEscapeHTML(false)
-		je.SetIndent("", "  ")
-		return je.Encode(cfg.Load())
-	} else {
-		ye := yaml.NewEncoder(to)
-		defer ye.Close()
-		ye.SetIndent(2)
-		return ye.Encode(cfg.Load())
-	}
 }

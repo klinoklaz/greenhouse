@@ -4,12 +4,21 @@ import (
 	"net/url"
 	"time"
 
-	"go.yaml.in/yaml/v3"
+	"github.com/goccy/go-yaml"
 
 	"github.com/klinoklaz/greenhouse/util"
 )
 
 type memory int
+
+// (implements JSON encoding)
+func (m *memory) MarshalText() ([]byte, error) {
+	return []byte(util.ByteSize(int(*m))), nil
+}
+
+func (m memory) MarshalYAML() ([]byte, error) {
+	return []byte(util.ByteSize(int(m))), nil
+}
 
 func (m *memory) UnmarshalJSON(data []byte) error {
 	if len(data) < 3 {
@@ -20,18 +29,14 @@ func (m *memory) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// (implements JSON encoding)
-func (m *memory) MarshalText() ([]byte, error) {
-	return []byte(util.ByteSize(int(*m))), nil
-}
-
-func (m *memory) UnmarshalYAML(value *yaml.Node) error {
-	*m = memory(util.ParseByteSize(value.Value))
+func (m *memory) UnmarshalYAML(data []byte) error {
+	var s string
+	err := yaml.Unmarshal(data, &s)
+	if err != nil {
+		return err
+	}
+	*m = memory(util.ParseByteSize(s))
 	return nil
-}
-
-func (m memory) MarshalYAML() (any, error) {
-	return util.ByteSize(int(m)), nil
 }
 
 type duration struct {
@@ -40,6 +45,15 @@ type duration struct {
 
 func (d *duration) valid() bool {
 	return d.Val > 0
+}
+
+// (implements JSON encoding)
+func (d *duration) MarshalText() ([]byte, error) {
+	return []byte(d.Val.String()), nil
+}
+
+func (d duration) MarshalYAML() ([]byte, error) {
+	return []byte(d.Val.String()), nil
 }
 
 func (d *duration) UnmarshalJSON(data []byte) error {
@@ -54,21 +68,17 @@ func (d *duration) UnmarshalJSON(data []byte) error {
 	return err
 }
 
-// (implements JSON encoding)
-func (d *duration) MarshalText() ([]byte, error) {
-	return []byte(d.Val.String()), nil
-}
-
-func (d *duration) UnmarshalYAML(value *yaml.Node) error {
-	pd, err := time.ParseDuration(value.Value)
+func (d *duration) UnmarshalYAML(data []byte) error {
+	var s string
+	err := yaml.Unmarshal(data, &s)
+	if err != nil {
+		return err
+	}
+	pd, err := time.ParseDuration(s)
 	if err == nil {
 		d.Val = pd
 	}
 	return err
-}
-
-func (d duration) MarshalYAML() (any, error) {
-	return d.Val.String(), nil
 }
 
 type urlurl struct {
@@ -92,6 +102,21 @@ func (u *urlurl) valid() bool {
 	return u.Val.Host != "" && u.Val.Scheme != ""
 }
 
+// (implements JSON encoding)
+func (u *urlurl) MarshalText() ([]byte, error) {
+	if u.Val == nil {
+		return nil, nil
+	}
+	return u.Val.MarshalBinary()
+}
+
+func (u urlurl) MarshalYAML() ([]byte, error) {
+	if u.Val == nil {
+		return []byte(`""`), nil
+	}
+	return []byte(u.Val.String()), nil
+}
+
 func (u *urlurl) UnmarshalJSON(data []byte) error {
 	if len(data) < 3 {
 		return nil
@@ -104,28 +129,18 @@ func (u *urlurl) UnmarshalJSON(data []byte) error {
 	return err
 }
 
-// (implements JSON encoding)
-func (u *urlurl) MarshalText() ([]byte, error) {
-	if u.Val == nil {
-		return nil, nil
+func (u *urlurl) UnmarshalYAML(data []byte) error {
+	var s string
+	err := yaml.Unmarshal(data, &s)
+	if err != nil {
+		return err
 	}
-	return u.Val.MarshalBinary()
-}
-
-func (u *urlurl) UnmarshalYAML(value *yaml.Node) error {
-	if value.Value == "" {
+	if len(s) == 0 {
 		return nil
 	}
-	pu, err := url.Parse(value.Value)
+	pu, err := url.Parse(s)
 	if err == nil {
 		u.Val = pu
 	}
 	return err
-}
-
-func (u urlurl) MarshalYAML() (any, error) {
-	if u.Val == nil {
-		return "", nil
-	}
-	return u.Val.String(), nil
 }

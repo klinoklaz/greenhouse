@@ -37,16 +37,16 @@ func main() {
 	}
 
 	if configFile == "" {
-		prepare(target, true, false)
+		prepare(target, true)
 	} else {
-		prepare(configFile, false, false)
+		prepare(configFile, false)
 	}
 	// handle systemctl reload
 	reload := make(chan os.Signal, 1)
 	signal.Notify(reload, syscall.SIGHUP)
 	go func() {
 		for range reload {
-			prepare("", false, true)
+			prepare("", false)
 		}
 	}()
 
@@ -70,9 +70,12 @@ func main() {
 	server.ListenHTTP(exit)
 }
 
-func prepare(targetOrFile string, isSimple, isReload bool) {
+func prepare(targetOrFile string, isTarget bool) {
+	isReload := targetOrFile == ""
 	var load config.LoadFunc
-	if isSimple {
+	if isReload {
+		load = config.ReloadFile
+	} else if isTarget {
 		load = config.LoadSimple
 	} else {
 		load = config.LoadFile
@@ -81,10 +84,8 @@ func prepare(targetOrFile string, isSimple, isReload bool) {
 
 	logger.Init() // idempotent
 	switch {
-	case err != nil && isSimple:
+	case err != nil && isTarget:
 		logger.Get().Fatal("invalid target", zap.Error(err))
-	case err == nil && isSimple:
-		logger.Get().Warn("hot reload isn't supported in simple mode")
 	case err != nil && !isReload:
 		logger.Get().Fatal("invalid config", zap.Error(err))
 	case err == nil && isReload:

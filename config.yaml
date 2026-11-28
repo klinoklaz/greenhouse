@@ -1,0 +1,62 @@
+cache:
+  # Max cache size, zero or negative values are ignored
+  capacity: 1.00GB
+server:
+  listen_addr: :3456
+  # Corresponds to http.Server.IdleTimeout. Zero or
+  # negative values are ignored
+  idle_timeout: 30s
+  # Corresponds to http.Server.ReadTimeout. Zero or
+  # negative values are ignored
+  read_timeout: 30s
+  # Corresponds to http.Server.WriteTimeout. Zero or
+  # negative values are ignored
+  write_timeout: 30s
+  # Cancel request if upstream doesn't respond within this
+  # duration
+  fetch_timeout: 30s
+log:
+  # Log level, e.g. debug, info, warn, error, panic, fatal
+  level: info
+  # Format log entries as JSON
+  use_json: false
+  # Log output destination
+  location: stderr
+rules:
+  # Map of [request host => upstream target]. This isn't a
+  # load balancer, it's only useful if you have multiple
+  # different websites. This field is ignored if target is
+  # set
+  targets: {}
+  # Set this if you don't need to deal with multiple hosts
+  target: ""
+  # List of HTTP status codes that are cacheable. Use the
+  # empty array [] to cache any response, by default it
+  # whitelists 200 status code if left unset
+  status_filter:
+    - 200
+  # Response will change along with these request headers.
+  # e.g. adding "Origin" to prevent CORS error, or adding
+  # "Accept-Language" to avoid breaking i18n
+  vary_headers: []
+  # Whether to bypass caching if the request is auth
+  # related. The server detects common auth info such as
+  # cookie and auth headers. When set to false, auth
+  # headers are stripped from request to prevent sensitive
+  # or privileged content being cached. Note that some auth
+  # mechanisms like CSRF token validation may still break
+  # despite this option being turned on
+  allow_auth: false
+  # Whether to detect mobile UA and cache the responses
+  # separately (don't add "User-Agent" to vary_headers)
+  check_mobile: false
+turnstile:
+  # Your cloudflare turnstile site key and secret key
+  site_key: ""
+  secret_key: ""
+  # Visitors are spared from another challenge for this
+  # duration after completing one
+  session_ttl: 30m0s
+  # Path to an html file of a custom challenge page, you
+  # need to include the site key into the file by yourself
+  challenge_page: ""

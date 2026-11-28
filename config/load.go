@@ -4,12 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"go.yaml.in/yaml/v3"
+	"github.com/goccy/go-yaml"
 )
 
 func Cache() *cache {
@@ -48,38 +49,67 @@ func LoadSimple(target string) (*everything, error) {
 	return nil, fmt.Errorf("incomplete target url: %s", target)
 }
 
-var savedFilePath string
+var (
+	savedFilePath string
+	savedComments = make(yaml.CommentMap)
+)
 
-func LoadFile(file string) (*everything, error) {
-	isReload := file == "" && savedFilePath != ""
-	if isReload {
-		file = savedFilePath
+func Dump(to io.Writer, JSON bool) error {
+	if JSON {
+		je := json.NewEncoder(to)
+		je.SetEscapeHTML(false)
+		je.SetIndent("", "  ")
+		return je.Encode(cfg.Load())
 	} else {
-		savedFilePath, _ = filepath.Abs(file)
+		ye := yaml.NewEncoder(to,
+			yaml.Indent(2), yaml.WithComment(savedComments))
+		defer ye.Close()
+		return ye.Encode(cfg.Load())
 	}
+}
 
-	data, err := os.ReadFile(file)
-	if err != nil {
-		if !isReload || !errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("reading config: %w", err)
-		}
+func ReloadFile(_ string) (*everything, error) {
+	if savedFilePath == "" {
+		return cfg.Load(), errors.New(
+			"program is launched without config file, can not reload")
+	}
+	c, err := LoadFile(savedFilePath)
+	if err != nil && errors.Is(err, os.ErrNotExist) {
 		// re-generate the file
-		f, err := os.OpenFile(file, os.O_CREATE|os.O_RDWR, 0644)
+		var f *os.File
+		f, err = os.OpenFile(savedFilePath,
+			os.O_CREATE|os.O_RDWR, 0644)
 		if err == nil {
 			defer f.Close()
-			err = Dump(f, false)
+			err = Dump(f, strings.HasSuffix(savedFilePath, ".json"))
 		}
 		if err != nil {
 			err = fmt.Errorf("recreating config: %w", err)
+		} else {
+			err = fmt.Errorf("config file not found, recreated at: %s",
+				savedFilePath)
 		}
-		return cfg.Load(), err
+	}
+	return c, err
+}
+
+// LoadFile returns at first encountered error and if an error
+// is returned it didn't update anything. during program launch
+// a config error should be treated as fatal
+func LoadFile(file string) (*everything, error) {
+	savedFilePath, _ = filepath.Abs(file)
+
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("reading config: %w", err)
 	}
 
 	var tmp everything
 	if strings.HasSuffix(file, ".json") {
 		err = json.Unmarshal(data, &tmp)
 	} else {
-		err = yaml.Unmarshal(data, &tmp)
+		err = yaml.UnmarshalWithOptions(data, &tmp,
+			yaml.CommentToMap(savedComments))
 	}
 	if err != nil {
 		return nil, fmt.Errorf("parsing config: %w", err)
