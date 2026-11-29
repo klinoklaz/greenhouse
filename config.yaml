@@ -3,17 +3,17 @@ cache:
   capacity: 1.00GB
 server:
   listen_addr: :3456
-  # Corresponds to http.Server.IdleTimeout. Zero or
-  # negative values are ignored
+  # Corresponds to http.Server.IdleTimeout. Values <= 0 are
+  # ignored
   idle_timeout: 30s
-  # Corresponds to http.Server.ReadTimeout. Zero or
-  # negative values are ignored
+  # Corresponds to http.Server.ReadTimeout. Values <= 0 are
+  # ignored
   read_timeout: 30s
-  # Corresponds to http.Server.WriteTimeout. Zero or
-  # negative values are ignored
+  # Corresponds to http.Server.WriteTimeout. Values <= 0
+  # are ignored
   write_timeout: 30s
   # Cancel request if upstream doesn't respond within this
-  # duration
+  # duration. Values <= 0 are ignored
   fetch_timeout: 30s
 log:
   # Log level, e.g. debug, info, warn, error, panic, fatal
@@ -50,12 +50,19 @@ rules:
   # Whether to detect mobile UA and cache the responses
   # separately (don't add "User-Agent" to vary_headers)
   check_mobile: false
+rate:
+  # Allow short bursts before rate limting kicks in
+  max_burst: 10s
+  # This affects the accuracy of overload detection, you
+  # need to have at least 250 requests in this interval, or
+  # at least 300 in average. Values <= 0 are ignored
+  sampler_cycle: 4s
 turnstile:
   # Your cloudflare turnstile site key and secret key
   site_key: ""
   secret_key: ""
   # Visitors are spared from another challenge for this
-  # duration after completing one
+  # duration after completing one. Values <= 0 are ignored
   session_ttl: 30m0s
   # Path to an html file of a custom challenge page, you
   # need to include the site key into the file by yourself
