@@ -2,6 +2,7 @@ package util
 
 import (
 	"net/http"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -13,12 +14,19 @@ var VoidVal = Void{}
 
 func GetRealIP(r *http.Request) string {
 	if ip := r.Header.Get("X-Forwarded-For"); ip != "" {
+		ip, _, _ = strings.Cut(ip, ",")
 		return ip
 	}
 	if ip := r.Header.Get("X-Real-IP"); ip != "" {
 		return ip
 	}
 	return r.RemoteAddr
+}
+
+func GetParsedRealIP(r *http.Request) (netip.Addr, error) {
+	str := GetRealIP(r)
+	str, _, _ = strings.Cut(str, ":")
+	return netip.ParseAddr(str)
 }
 
 // ByteSize turns integer size into human readable string, e.g.

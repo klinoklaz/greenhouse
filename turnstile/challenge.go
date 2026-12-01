@@ -11,9 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/netip"
 	"os"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -116,12 +114,8 @@ func ChallengeHTTP(w http.ResponseWriter, r *http.Request) (
 	}
 
 	// validate token
-	addr, _, _ := strings.Cut(util.GetRealIP(r), ":")
-	ip, err := netip.ParseAddr(addr)
-	if err != nil || ip.IsPrivate() || ip.IsLoopback() {
-		addr = ""
-	}
-	if err = verify(token.Value, addr); err != nil {
+	err = verify(token.Value, util.GetRealIP(r))
+	if err != nil {
 		return true, errors.Join(err, showChallenge(w))
 	}
 	// clear token, issue session cookie
