@@ -87,6 +87,10 @@ func prepare(targetOrFile string, isTarget bool) {
 	case err != nil && isTarget:
 		logger.Get().Fatal("invalid target", zap.Error(err))
 	case err != nil && !isReload:
+		if yerr, ok := err.(config.YAMLParserError); ok {
+			fmt.Fprintln(os.Stderr, yerr.FormatError(true, true))
+			os.Exit(1)
+		}
 		logger.Get().Fatal("invalid config", zap.Error(err))
 	case err == nil && isReload:
 		logger.Get().Info("config reloaded")

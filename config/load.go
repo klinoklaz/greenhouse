@@ -68,13 +68,24 @@ func Dump(to io.Writer, JSON bool) error {
 	}
 }
 
+// hack: github.com/goccy/go-yaml/internal/errors
+type YAMLParserError interface {
+	error
+	GetMessage() string
+	FormatError(bool, bool) string
+}
+
 func ReloadFile(_ string) (*everything, error) {
 	if savedFilePath == "" {
 		return cfg.Load(), errors.New(
 			"program is launched without config file, can not reload")
 	}
 	c, err := LoadFile(savedFilePath)
-	if err != nil && errors.Is(err, os.ErrNotExist) {
+	// yaml parser errors aren't log friendly
+	if yerr, ok := err.(YAMLParserError); ok {
+		return c, errors.New("parsing config: " + yerr.GetMessage())
+	}
+	if errors.Is(err, os.ErrNotExist) {
 		// re-generate the file
 		var f *os.File
 		f, err = os.OpenFile(savedFilePath,
@@ -111,7 +122,9 @@ func LoadFile(file string) (*everything, error) {
 		err = yaml.UnmarshalWithOptions(data, &tmp,
 			yaml.CommentToMap(savedComments))
 	}
-	if err != nil {
+	if yerr, ok := errors.AsType[YAMLParserError](err); ok {
+		return nil, yerr
+	} else if err != nil {
 		return nil, fmt.Errorf("parsing config: %w", err)
 	}
 
