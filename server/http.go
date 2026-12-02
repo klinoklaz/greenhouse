@@ -50,20 +50,11 @@ func ListenHTTP(exit <-chan util.Void) {
 var invalidHost = errors.New("invalid request host")
 
 func handleHTTP(w http.ResponseWriter, r *http.Request) {
-	cantCacheMethod := r.Method != "GET" &&
+	uncacheable := r.Method != "GET" &&
 		r.Method != "HEAD" &&
 		r.Method != "OPTION"
-	var has3rdPartyCookie, cantCacheAuth bool
-	if config.Rules().AllowAuth {
-		// filter out internal cookies
-		for _, c := range r.Cookies() {
-			if c.Name != turnstile.SessionName &&
-				c.Name != turnstile.TokenName {
-				has3rdPartyCookie = true
-				break
-			}
-		}
-		cantCacheAuth = has3rdPartyCookie ||
+	if !uncacheable && config.Rules().AllowAuth {
+		uncacheable = turnstile.Has3rdPartyCookie(r) ||
 			r.Header.Get("Authorization") != "" ||
 			r.URL.User != nil
 	}
@@ -73,7 +64,7 @@ func handleHTTP(w http.ResponseWriter, r *http.Request) {
 	if t == nil {
 		w.WriteHeader(http.StatusBadRequest)
 		err = invalidHost
-	} else if cantCacheMethod || cantCacheAuth {
+	} else if uncacheable {
 		err = handleDirectHTTP(w, r)
 	} else {
 		err = handleCachedHTTP(w, r)

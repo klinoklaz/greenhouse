@@ -32,7 +32,7 @@
   </div>
   <script>
     function onSuccess(token) {
-      document.cookie = `TurnstileToken=${token}; Path=/; Max-Age=300`
+      document.cookie = `__TOKEN_NAME__=${token}; Path=/; Max-Age=300`
       location.reload()
     }
   </script>
