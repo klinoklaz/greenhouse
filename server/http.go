@@ -50,21 +50,20 @@ func ListenHTTP(exit <-chan util.Void) {
 var invalidHost = errors.New("invalid request host")
 
 func handleHTTP(w http.ResponseWriter, r *http.Request) {
-	uncacheable := r.Method != "GET" &&
-		r.Method != "HEAD" &&
-		r.Method != "OPTION"
-	if !uncacheable && config.Rules().AllowAuth {
-		uncacheable = turnstile.Has3rdPartyCookie(r) ||
-			r.Header.Get("Authorization") != "" ||
-			r.URL.User != nil
-	}
-
 	t := config.Rules().GetTarget(r.Host)
 	var err error
+
 	if t == nil {
 		w.WriteHeader(http.StatusBadRequest)
 		err = invalidHost
-	} else if uncacheable {
+	} else if r.Method != "GET" &&
+		r.Method != "HEAD" &&
+		r.Method != "OPTION" {
+		err = handleNonGetHTTP(w, r)
+	} else if config.Rules().AllowAuth &&
+		(turnstile.Has3rdPartyCookie(r) ||
+			r.Header.Get("Authorization") != "" ||
+			r.URL.User != nil) {
 		err = handleDirectHTTP(w, r)
 	} else {
 		err = handleCachedHTTP(w, r)
@@ -75,6 +74,7 @@ func handleHTTP(w http.ResponseWriter, r *http.Request) {
 		!errors.Is(err, syscall.ECONNRESET) {
 		logger.Get().Error("http request",
 			zap.Error(err),
+			zap.String("method", r.Method),
 			zap.String("host", r.Host),
 			zap.String("uri", r.RequestURI),
 			zap.String("client", util.GetRealIP(r)))
@@ -88,6 +88,34 @@ var directHTTP = httputil.ReverseProxy{
 		r.URL.Host = target.Host
 		r.URL.Scheme = target.Scheme
 	},
+}
+
+func serveDirectHTTP(w http.ResponseWriter, r *http.Request) error {
+	var err error
+	defer func() {
+		if e := recover(); e != nil {
+			err = fmt.Errorf("direct proxy panic: %v", e)
+		}
+	}()
+	directHTTP.ServeHTTP(w, r)
+	return err
+}
+
+func handleDirectHTTP(w http.ResponseWriter, r *http.Request) error {
+	pass, err := turnstile.CheckCookie(w, r)
+	if !pass {
+		return errors.Join(err, turnstile.Challenge(w))
+	}
+	return serveDirectHTTP(w, r)
+}
+
+func handleNonGetHTTP(w http.ResponseWriter, r *http.Request) error {
+	pass, err := turnstile.CheckCookie(w, r)
+	if !pass {
+		w.WriteHeader(http.StatusUnauthorized)
+		return err
+	}
+	return serveDirectHTTP(w, r)
 }
 
 // cachedHTTP forwards cache-miss requests to upstream
@@ -111,20 +139,6 @@ var cachedHTTP = httputil.ReverseProxy{
 		res.Header.Del("Expires")
 		return nil
 	},
-}
-
-func handleDirectHTTP(w http.ResponseWriter, r *http.Request) error {
-	abort, err := turnstile.ChallengeHTTP(w, r)
-	if abort {
-		return err
-	}
-	defer func() {
-		if e := recover(); e != nil {
-			err = fmt.Errorf("direct proxy panicked: %v", e)
-		}
-	}()
-	directHTTP.ServeHTTP(w, r)
-	return err
 }
 
 func handleCachedHTTP(w http.ResponseWriter, r *http.Request) error {
@@ -154,15 +168,15 @@ func handleCachedHTTP(w http.ResponseWriter, r *http.Request) error {
 			zap.Any("header", r.Header),
 			zap.String("client", util.GetRealIP(r)))
 
-		abort, err := turnstile.ChallengeHTTP(w, r)
-		if abort {
+		pass, err := turnstile.CheckCookie(w, r)
+		if !pass {
 			cache.Commit(entry, key, false)
-			return err
+			return errors.Join(err, turnstile.Challenge(w))
 		}
 		defer func() {
 			if e := recover(); e != nil {
 				cache.Commit(entry, key, false)
-				err = fmt.Errorf("cached proxy panicked: %v", e)
+				err = fmt.Errorf("cached proxy panic: %v", e)
 			}
 		}()
 		cw := &cacheWriterHTTP{w: w, e: entry}

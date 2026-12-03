@@ -8,7 +8,6 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -34,7 +33,7 @@ var (
 func init() {
 	secret = make([]byte, 32)
 	rand.Read(secret)
-	// obfuscate cookie names to disrupt machine learning
+	// obfuscate cookie names to disrupt finger-printing
 	mac := hmac.New(sha256.New, secret)
 	mac.Write([]byte("gh_cf_turnstile_tk"))
 	b := mac.Sum(nil)
@@ -58,9 +57,12 @@ func Init() {
 	}
 }
 
-func showChallenge(w http.ResponseWriter) error {
+func Challenge(w http.ResponseWriter) error {
 	w.WriteHeader(http.StatusUnauthorized)
 	_, err := w.Write(*html.Load())
+	if err != nil {
+		err = fmt.Errorf("turnstile challenge: %w", err)
+	}
 	return err
 }
 
@@ -105,40 +107,29 @@ func Has3rdPartyCookie(r *http.Request) bool {
 	return false
 }
 
-func HasSessionCookie(r *http.Request) bool {
-	_, err := r.Cookie(sessionName)
-	return err == nil
-}
-
-func ChallengeHTTP(w http.ResponseWriter, r *http.Request) (
-	abort bool, err error) {
-	tConfig := config.Turnstile()
-	if !tConfig.Enabled() {
-		return false, nil
+func CheckCookie(w http.ResponseWriter, r *http.Request) (
+	pass bool, err error) {
+	cfg := config.Turnstile()
+	if !cfg.Enabled() {
+		return true, nil
 	}
-	defer func() {
-		if err != nil {
-			err = fmt.Errorf("turnstile challenge: %w", err)
-		}
-	}()
-
+	// has session cookie
 	session, err := r.Cookie(sessionName)
 	if err == nil && checkSessionCookie(
-		session.Value, tConfig.SessionTTL.Val) {
+		session.Value, cfg.SessionTTL.Val) {
+		return true, nil
+	}
+	// has token
+	token, err := r.Cookie(tokenName)
+	if err != nil {
 		return false, nil
 	}
-
-	token, err := r.Cookie(tokenName)
-	// show challenge page
-	if err != nil {
-		return true, showChallenge(w)
-	}
-
-	// validate token
 	err = verify(token.Value, util.GetRealIP(r))
 	if err != nil {
-		return true, errors.Join(err, showChallenge(w))
+		return false, fmt.Errorf(
+			"check turnstile token: %w", err)
 	}
+	// verification success:
 	// clear token, issue session cookie
 	token.MaxAge = -1
 	token.Path = "/"
@@ -148,9 +139,9 @@ func ChallengeHTTP(w http.ResponseWriter, r *http.Request) (
 		Name:   sessionName,
 		Value:  newSessionCookie(),
 		Domain: r.Host,
-		MaxAge: int(tConfig.SessionTTL.Val.Seconds()),
+		MaxAge: int(cfg.SessionTTL.Val.Seconds()),
 	}
 	w.Header().Add("Set-Cookie", token.String())
 	w.Header().Add("Set-Cookie", session.String())
-	return false, nil
+	return true, nil
 }
