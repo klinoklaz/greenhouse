@@ -107,6 +107,8 @@ func Has3rdPartyCookie(r *http.Request) bool {
 	return false
 }
 
+// CheckCookie validates session cookie and turnstile token,
+// it returns error only when client sends invalid token
 func CheckCookie(w http.ResponseWriter, r *http.Request) (
 	pass bool, err error) {
 	cfg := config.Turnstile()

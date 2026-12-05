@@ -50,9 +50,11 @@ func ListenHTTP(exit <-chan util.Void) {
 var invalidHost = errors.New("invalid request host")
 
 func handleHTTP(w http.ResponseWriter, r *http.Request) {
+	r.URL.RawQuery = r.URL.Query().Encode() // sort
+	r.URL.Fragment = ""
+
 	t := config.Rules().GetTarget(r.Host)
 	var err error
-
 	if t == nil {
 		w.WriteHeader(http.StatusBadRequest)
 		err = invalidHost
@@ -130,7 +132,6 @@ var cachedHTTP = httputil.ReverseProxy{
 			r.Method = "GET"
 		}
 		target := config.Rules().GetTarget(r.Host)
-		r.URL.Fragment = ""
 		r.URL.Host = target.Host
 		r.URL.Scheme = target.Scheme
 	},
@@ -146,8 +147,9 @@ func handleCachedHTTP(w http.ResponseWriter, r *http.Request) error {
 	entry, state := cache.Get(key)
 	var err error
 
+	// time.Now() adds noticeable CPU overhead on some platform,
+	// thus the condition is important
 	if state != cache.Ok {
-		// time.Now() adds noticeable CPU cost on some platform
 		ctx, cancel := context.WithDeadlineCause(
 			r.Context(),
 			time.Now().Add(config.Server().FetchTimeout.Val),
@@ -218,8 +220,9 @@ func keygenHTTP(r *http.Request) cache.Hash {
 		binary.Write(h, order, uint16(len(r.Host)))
 		h.WriteString(r.Host)
 	}
-	binary.Write(h, order, uint16(len(r.RequestURI)))
-	h.WriteString(r.RequestURI)
+	uri := r.URL.RequestURI()
+	binary.Write(h, order, uint16(len(uri)))
+	h.WriteString(uri)
 	for _, name := range config.Rules().VaryHeaders {
 		value := r.Header.Get(name)
 		if value == "" {
