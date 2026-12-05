@@ -25,10 +25,16 @@ func main() {
 	flag.StringVar(&target, "t", "", "Specify a target url")
 	flag.IntVar(&debugPort, "d", 0, "Expose a debug endpoint for pprof")
 	flag.StringVar(&configDump, "g", "",
-		"Generate default config file with specified format (json/yaml)")
+		"Generate or replicate config with specified format (json/yaml)")
 	flag.Parse()
 
 	if configDump != "" {
+		if configFile != "" {
+			config.LoadFile(configFile)
+		}
+		if target != "" {
+			config.LoadSimple(target)
+		}
 		err := config.Dump(os.Stdout, configDump == "json")
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -82,7 +88,7 @@ func prepare(targetOrFile string, isTarget bool) {
 	}
 	cfg, err := load(targetOrFile)
 
-	logger.Init() // idempotent
+	logger.Init()
 	switch {
 	case err != nil && isTarget:
 		logger.Get().Fatal("invalid target", zap.Error(err))
@@ -99,7 +105,7 @@ func prepare(targetOrFile string, isTarget bool) {
 			"reloading config failed, nothing changed", zap.Error(err))
 		return
 	}
-	turnstile.Init() // idempotent
+	turnstile.Init()
 	if cfg != nil {
 		logger.Get().Debug("current config", zap.Any("values", cfg))
 	}
