@@ -23,12 +23,13 @@ import (
 )
 
 func ListenHTTP(exit <-chan util.Void) {
+	cfg := config.Server()
 	srv := &http.Server{
-		Addr:         config.Server().ListenAddr,
+		Addr:         cfg.ListenAddr,
 		Handler:      http.HandlerFunc(handleHTTP),
-		IdleTimeout:  config.Server().IdleTimeout.Val,
-		ReadTimeout:  config.Server().ReadTimeout.Val,
-		WriteTimeout: config.Server().WriteTimeout.Val,
+		IdleTimeout:  cfg.IdleTimeout.Val,
+		ReadTimeout:  cfg.ReadTimeout.Val,
+		WriteTimeout: cfg.WriteTimeout.Val,
 	}
 
 	logger.Get().Sugar().

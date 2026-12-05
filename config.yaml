@@ -1,19 +1,21 @@
 cache:
-  # Max cache size, zero or negative values are ignored
-  capacity: 1.00GB
+  # Max cache size, values <= 0 are ignored
+  capacity: 300.00MB
 server:
+  # Corresponds to http.Server.Addr, isn't affected by
+  # reload
   listen_addr: :3456
-  # Corresponds to http.Server.IdleTimeout. Values <= 0 are
-  # ignored
+  # Corresponds to http.Server.IdleTimeout, values <= 0 are
+  # ignored. Isn't affected by reload
   idle_timeout: 30s
-  # Corresponds to http.Server.ReadTimeout. Values <= 0 are
-  # ignored
+  # Corresponds to http.Server.ReadTimeout, values <= 0 are
+  # ignored. Isn't affected by reload
   read_timeout: 30s
-  # Corresponds to http.Server.WriteTimeout. Values <= 0
-  # are ignored
+  # Corresponds to http.Server.WriteTimeout, values <= 0
+  # are ignored. Isn't affected by reload
   write_timeout: 30s
   # Cancel request if upstream doesn't respond within this
-  # duration. Values <= 0 are ignored
+  # duration, values <= 0 are ignored
   fetch_timeout: 30s
 log:
   # Log level, e.g. debug, info, warn, error, panic, fatal
@@ -51,6 +53,24 @@ rules:
   # separately (don't add "User-Agent" to vary_headers)
   check_mobile: false
 rate:
+  # Monitor each IP for a certain period, if abusive
+  # behavior is detected, requests from the IP will be
+  # penalized with lower priority, i.e. having higher
+  # chance to be rejected. Setting any of the sub-fields
+  # below as <= 0 disables the monitor
+  abuse_monitor:
+    # Refresh tracking data for each IP at this interval
+    time_window: 10s
+    # How long should abuse penalty last
+    penalty: 5m0s
+    # 10MB is enough to store tracking data for 100k+ IPs
+    capacity: 10.00MB
+    # When total duration of requests from one IP exceeds
+    # (time_window * threshold) in a time_window, this IP
+    # is deemed as abusive. Note this means the abuse
+    # detection mechanism doesn't work well for I/O-bound
+    # workloads
+    threshold: 0.8
   # Allow short bursts before rate limting kicks in
   max_burst: 10s
   # This affects the accuracy of overload detection, you

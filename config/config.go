@@ -83,7 +83,7 @@ var cfg atomic.Pointer[everything]
 
 var defaults = everything{
 	Cache: cache{
-		Capacity: 1 << 30,
+		Capacity: 300 << 20,
 	},
 	Server: server{
 		ListenAddr:   ":3456",
