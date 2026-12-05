@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"net/url"
 	"time"
 
@@ -21,12 +22,16 @@ func (m memory) MarshalYAML() ([]byte, error) {
 }
 
 func (m *memory) UnmarshalJSON(data []byte) error {
-	if len(data) < 3 {
-		return nil
+	var s string
+	err := json.Unmarshal(data, &s)
+	if err != nil {
+		return err
 	}
-	data = data[1 : len(data)-1] // unquote
-	*m = memory(util.ParseByteSize(string(data)))
-	return nil
+	size, err := util.ParseByteSize(s)
+	if err == nil {
+		*m = memory(size)
+	}
+	return err
 }
 
 func (m *memory) UnmarshalYAML(data []byte) error {
@@ -35,8 +40,11 @@ func (m *memory) UnmarshalYAML(data []byte) error {
 	if err != nil {
 		return err
 	}
-	*m = memory(util.ParseByteSize(s))
-	return nil
+	size, err := util.ParseByteSize(s)
+	if err == nil {
+		*m = memory(size)
+	}
+	return err
 }
 
 type duration struct {
@@ -57,11 +65,12 @@ func (d duration) MarshalYAML() ([]byte, error) {
 }
 
 func (d *duration) UnmarshalJSON(data []byte) error {
-	if len(data) < 3 {
-		return nil
+	var s string
+	err := json.Unmarshal(data, &s)
+	if err != nil {
+		return err
 	}
-	data = data[1 : len(data)-1] // unquote
-	pd, err := time.ParseDuration(string(data))
+	pd, err := time.ParseDuration(s)
 	if err == nil {
 		d.Val = pd
 	}
@@ -118,11 +127,12 @@ func (u urlurl) MarshalYAML() ([]byte, error) {
 }
 
 func (u *urlurl) UnmarshalJSON(data []byte) error {
-	if len(data) < 3 {
-		return nil
+	var s string
+	err := json.Unmarshal(data, &s)
+	if err != nil {
+		return err
 	}
-	data = data[1 : len(data)-1]
-	pu, err := url.Parse(string(data))
+	pu, err := url.Parse(s)
 	if err == nil {
 		u.Val = pu
 	}

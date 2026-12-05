@@ -2,6 +2,7 @@ package turnstile
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -30,7 +31,7 @@ type result struct {
 }
 
 // https://developers.cloudflare.com/turnstile/get-started/server-side-validation/
-func verify(token, ip string) error {
+func verify(token, ip string, ctx context.Context) error {
 	var p = params{
 		Secret:   config.Turnstile().SecretKey,
 		Response: token,
@@ -40,7 +41,8 @@ func verify(token, ip string) error {
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequest("POST", apiURL, bytes.NewBuffer(data))
+	req, err := http.NewRequestWithContext(ctx,
+		http.MethodPost, apiURL, bytes.NewBuffer(data))
 	if err != nil {
 		return err
 	}

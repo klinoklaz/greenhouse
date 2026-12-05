@@ -1,6 +1,8 @@
 package util
 
 import (
+	"fmt"
+	"net"
 	"net/http"
 	"net/netip"
 	"regexp"
@@ -12,6 +14,7 @@ type Void struct{}
 
 var VoidVal = Void{}
 
+// (not ip-spoofing safe)
 func GetRealIP(r *http.Request) string {
 	if ip := r.Header.Get("X-Forwarded-For"); ip != "" {
 		ip, _, _ = strings.Cut(ip, ",")
@@ -23,44 +26,56 @@ func GetRealIP(r *http.Request) string {
 	return r.RemoteAddr
 }
 
+// (not ip-spoofing safe)
 func GetParsedRealIP(r *http.Request) (netip.Addr, error) {
-	str := GetRealIP(r)
-	str, _, _ = strings.Cut(str, ":")
-	return netip.ParseAddr(str)
+	ip, _, err := net.SplitHostPort(GetRealIP(r))
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	return netip.ParseAddr(ip)
 }
 
-// ByteSize turns integer size into human readable string, e.g.
-// 1024 -> 1KB, 1048576 -> 1MB, etc.
+var bUnits = []string{"B", "KB", "MB", "GB", "TB"}
+
+// ByteSize turns integer size into human readable string,
+// e.g. 1024 -> 1KB, 1048576 -> 1MB, etc.
 func ByteSize(bytes int) string {
-	units := [4]string{"B", "KB", "MB", "GB"}
 	size := float64(bytes)
 	var i int
-	for i < 3 {
+	for i < len(bUnits)-1 {
 		if size < 1024. {
 			break
 		}
 		i++
 		size /= 1024.
 	}
-	return strconv.FormatFloat(size, 'f', 2, 64) + units[i]
+	return strconv.FormatFloat(size, 'f', 2, 64) + bUnits[i]
 }
 
+var bParser = regexp.MustCompile(
+	`^\s*([0-9]+(?:\.[0-9]*)?)\s*([kKmMgGtT]?)[bB]?\s*$`)
+
 // ParseByteSize turns string into interger size, e.g.
-// 1k|1K|1KB -> 1024, etc., it doesn't validate the format
-func ParseByteSize(size string) int {
-	digits, err := strconv.ParseFloat(
-		regexp.MustCompile(`[0-9.]*`).FindStringSubmatch(size)[0], 32)
+// 1k|1K|1KB -> 1024, etc.
+func ParseByteSize(size string) (int, error) {
+	match := bParser.FindStringSubmatch(size)
+	if len(match) < 3 {
+		return 0, fmt.Errorf("invalid size format: %s", size)
+	}
+	digits, err := strconv.ParseFloat(match[1], 64)
 	if err != nil {
-		return 0
+		return 0, err
 	}
-	if strings.Contains(size, "k") || strings.Contains(size, "K") {
-		return int(digits * 1024)
+	unit := strings.ToUpper(match[2])
+	switch unit {
+	case "K":
+		return int(digits * 1024), nil
+	case "M":
+		return int(digits * 1024 * 1024), nil
+	case "G":
+		return int(digits * 1024 * 1024 * 1024), nil
+	case "T":
+		return int(digits * 1024 * 1024 * 1024 * 1024), nil
 	}
-	if strings.Contains(size, "m") || strings.Contains(size, "M") {
-		return int(digits * 1024 * 1024)
-	}
-	if strings.Contains(size, "g") || strings.Contains(size, "G") {
-		return int(digits * 1024 * 1024 * 1024)
-	}
-	return int(digits)
+	return int(digits), nil // treat pure numbers as if suffixed by [bB]
 }

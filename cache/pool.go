@@ -24,16 +24,20 @@ func (l *lookup) delete(e *Entry) {
 	if !ok {
 		return
 	}
-	ok = false
+	// is it possible same pointer can be
+	// saved multiple times?
+	del := []int{}
 	for i, v := range list {
 		if v == e {
-			list = slices.Delete(list, i, i+1)
-			ok = true
+			del = append(del, i)
 		}
 	}
 	// idempotentcy
-	if !ok {
+	if len(del) == 0 {
 		return
+	}
+	for i := range slices.Backward(del) {
+		list = slices.Delete(list, i, i+1)
 	}
 	l.estSize -= e.hSize()
 	if len(list) > 0 {
@@ -156,6 +160,7 @@ func Get(key Hash) (e *Entry, state int8) {
 }
 
 func Del(key Hash) {
+	// avoid interleaving locks whenever possible
 	pool.mu.RLock()
 	e := pool.data[key]
 	pool.mu.RUnlock()
@@ -167,24 +172,32 @@ func Del(key Hash) {
 	dupLookup.mu.Lock()
 	dupLookup.delete(e)
 	dupLookup.mu.Unlock()
+	// check again to ensure
+	// idempotency in concurrent delete
 	pool.mu.Lock()
-	delete(pool.data, key)
+	if pool.data[key] == e {
+		delete(pool.data, key)
+	}
 	pool.mu.Unlock()
 }
 
 // Commit is called after a cache miss (which results in
 // new Entry being created) to resolve any inconsistent state
 func Commit(e *Entry, key Hash, admit bool) {
-	close(*e.ready.Load())
-
 	if !admit {
+		close(*e.ready.Load())
 		pool.mu.Lock()
 		delete(pool.data, key)
 		pool.mu.Unlock()
 		return
 	}
 
-	defer e.admit()
+	defer func() {
+		// defered close assumes
+		// channel waiters don't hold any lock
+		close(*e.ready.Load())
+		e.admit()
+	}()
 	hSize := e.hSize()
 
 	dupLookup.mu.Lock()
@@ -199,6 +212,7 @@ func Commit(e *Entry, key Hash, admit bool) {
 	list := dupLookup.table[e.digest]
 	// merge duplication
 	if len(list) > 0 {
+		// that's why defer e.ready broadcast
 		e.Body = list[0].Body
 	} else {
 		dupLookup.estSize += len(e.Body)
@@ -206,6 +220,9 @@ func Commit(e *Entry, key Hash, admit bool) {
 	dupLookup.table[e.digest] = append(list, e)
 	// trigger eviction
 	if dupLookup.estSize > int(config.Cache().Capacity) {
-		go func() { pool.toEvict <- util.VoidVal }()
+		select {
+		case pool.toEvict <- util.VoidVal:
+		default:
+		}
 	}
 }

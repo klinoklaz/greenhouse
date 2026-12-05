@@ -13,17 +13,25 @@ import (
 
 var l atomic.Pointer[zap.Logger]
 
+// Get returns the global instance of zap.Logger. Don't hold its
+// reference in local variables since it can be replaced by a
+// new instance at any moment, or you'd better call Sync() on the
+// reference manually
 func Get() *zap.Logger {
 	return l.Load()
 }
 
 func Init() {
+	if old := Get(); old != nil {
+		old.Sync()
+	}
+	lc := config.Log()
 	zc := &zap.Config{
 		DisableCaller:     true,
 		DisableStacktrace: true,
-		OutputPaths:       []string{config.Log().Location},
+		OutputPaths:       []string{lc.Location},
 	}
-	if config.Log().UseJSON {
+	if lc.UseJSON {
 		zc.Encoding = "json"
 		zc.EncoderConfig = zap.NewProductionEncoderConfig()
 	} else {
@@ -31,8 +39,13 @@ func Init() {
 		zc.EncoderConfig = zap.NewDevelopmentEncoderConfig()
 	}
 	zc.EncoderConfig.EncodeTime = zapcore.RFC3339TimeEncoder
-	zc.Level.UnmarshalText([]byte(config.Log().Level))
-	if zl, err := zc.Build(); err == nil {
+	// NOTE: errors can happen during hot reload
+	err := zc.Level.UnmarshalText([]byte(lc.Level))
+	var zl *zap.Logger
+	if err == nil {
+		zl, err = zc.Build()
+	}
+	if err == nil {
 		l.Store(zl)
 	} else {
 		if zl = Get(); zl == nil {
@@ -46,11 +59,10 @@ func Init() {
 type interceptor util.Void
 
 func (i interceptor) Write(b []byte) (int, error) {
-	if Get() == nil {
-		return 0, nil
+	if zl := Get(); zl != nil {
+		zl.Debug("rogue message from external log source",
+			zap.ByteString("text", b))
 	}
-	Get().Debug("rogue message from external log source",
-		zap.ByteString("text", b))
 	return len(b), nil
 }
 

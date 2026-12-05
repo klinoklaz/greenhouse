@@ -149,6 +149,10 @@ func LoadFile(file string) (*everything, error) {
 	if tmp.Cache.Capacity <= 0 {
 		tmp.Cache.Capacity = Cache().Capacity
 	}
+	// let's trust the user won't set Capacity as < 4 bytes
+	if tmp.Cache.MaxBody <= 0 {
+		tmp.Cache.MaxBody = tmp.Cache.Capacity / 4 * 3
+	}
 	if tmp.Server.ListenAddr == "" {
 		tmp.Server.ListenAddr = Server().ListenAddr
 	}

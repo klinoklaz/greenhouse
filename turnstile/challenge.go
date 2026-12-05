@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"sync/atomic"
@@ -24,7 +25,8 @@ import (
 var htmlTpl []byte
 
 var (
-	html        atomic.Pointer[[]byte]
+	page atomic.Pointer[[]byte] // stores the challenge page
+
 	secret      []byte
 	tokenName   string
 	sessionName string
@@ -45,21 +47,22 @@ func init() {
 }
 
 func Init() {
-	if t := config.Turnstile(); t.ChallengePage != "" {
-		content, _ := os.ReadFile(t.ChallengePage)
-		html.Store(&content)
-	} else {
-		content := bytes.Replace(htmlTpl,
-			[]byte("__SITE_KEY__"), []byte(t.SiteKey), 1)
-		content = bytes.Replace(content,
-			[]byte("__TOKEN_NAME__"), []byte(tokenName), 1)
-		html.Store(&content)
+	t := config.Turnstile()
+	content := htmlTpl
+	if t.ChallengePage != "" {
+		content, _ = os.ReadFile(t.ChallengePage)
 	}
+	content = bytes.Replace(htmlTpl,
+		[]byte("__SITE_KEY__"), []byte(t.SiteKey), 1)
+	content = bytes.Replace(content,
+		[]byte("__TOKEN_NAME__"), []byte(tokenName), 1)
+	page.Store(&content)
 }
 
 func Challenge(w http.ResponseWriter) error {
+	w.Header().Add("Content-Type", "text/html")
 	w.WriteHeader(http.StatusUnauthorized)
-	_, err := w.Write(*html.Load())
+	_, err := w.Write(*page.Load())
 	if err != nil {
 		err = fmt.Errorf("turnstile challenge: %w", err)
 	}
@@ -108,7 +111,7 @@ func Has3rdPartyCookie(r *http.Request) bool {
 }
 
 // CheckCookie validates session cookie and turnstile token,
-// it returns error only when client sends invalid token
+// it returns error only when token verification fails
 func CheckCookie(w http.ResponseWriter, r *http.Request) (
 	pass bool, err error) {
 	cfg := config.Turnstile()
@@ -126,7 +129,8 @@ func CheckCookie(w http.ResponseWriter, r *http.Request) (
 	if err != nil {
 		return false, nil
 	}
-	err = verify(token.Value, util.GetRealIP(r))
+	ip, _, _ := net.SplitHostPort(util.GetRealIP(r))
+	err = verify(token.Value, ip, r.Context())
 	if err != nil {
 		return false, fmt.Errorf(
 			"check turnstile token: %w", err)

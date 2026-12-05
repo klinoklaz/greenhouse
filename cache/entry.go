@@ -105,7 +105,7 @@ func newEntry() *Entry {
 // cmp defines ordering of entries in LFU eviction
 // (not concurrent safe)
 func (e *Entry) cmp(ee *Entry) int {
-	return int(e.hit.estimate() - ee.hit.estimate())
+	return int(int64(e.hit.estimate()) - int64(ee.hit.estimate()))
 }
 
 // admitted can be used to determine if Entry

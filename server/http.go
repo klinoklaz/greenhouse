@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net/http/httputil"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -35,13 +37,15 @@ func ListenHTTP(exit <-chan util.Void) {
 	logger.Get().Sugar().
 		Infof("starting http server at %s", srv.Addr)
 
-	go func() {
+	var wg sync.WaitGroup
+	wg.Go(func() {
 		<-exit
 		ctx, cancel := context.WithTimeout(
 			context.Background(), 5*time.Second)
 		defer cancel()
 		srv.Shutdown(ctx)
-	}()
+	})
+	defer wg.Wait()
 
 	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
 		logger.Get().Fatal("can not start http server", zap.Error(err))
@@ -51,23 +55,22 @@ func ListenHTTP(exit <-chan util.Void) {
 var invalidHost = errors.New("invalid request host")
 
 func handleHTTP(w http.ResponseWriter, r *http.Request) {
-	r.URL.RawQuery = r.URL.Query().Encode() // sort
-	r.URL.Fragment = ""
-
-	t := config.Rules().GetTarget(r.Host)
+	rules := config.Rules()
 	var err error
-	if t == nil {
+	// don't display challenge for non-get requests
+	if t := rules.GetTarget(r.Host); t == nil {
 		w.WriteHeader(http.StatusBadRequest)
 		err = invalidHost
-	} else if r.Method != "GET" &&
-		r.Method != "HEAD" &&
-		r.Method != "OPTION" {
-		err = handleNonGetHTTP(w, r)
-	} else if config.Rules().AllowAuth &&
+	} else if r.Method != http.MethodGet &&
+		r.Method != http.MethodHead &&
+		r.Method != http.MethodOptions {
+		err = handleDirectHTTP(w, r, false)
+	} else if rules.AllowAuth &&
 		(turnstile.Has3rdPartyCookie(r) ||
 			r.Header.Get("Authorization") != "" ||
 			r.URL.User != nil) {
-		err = handleDirectHTTP(w, r)
+		err = handleDirectHTTP(w, r,
+			r.Method == http.MethodGet)
 	} else {
 		err = handleCachedHTTP(w, r)
 	}
@@ -75,8 +78,16 @@ func handleHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil &&
 		!errors.Is(err, syscall.EPIPE) &&
 		!errors.Is(err, syscall.ECONNRESET) {
-		logger.Get().Error("http request",
-			zap.Error(err),
+		// unwrap joined errors
+		var ze zap.Field
+		if u, ok := err.(interface {
+			Unwrap() []error
+		}); ok {
+			ze = zap.Errors("error", u.Unwrap())
+		} else {
+			ze = zap.Error(err)
+		}
+		logger.Get().Error("http request", ze,
 			zap.String("method", r.Method),
 			zap.String("host", r.Host),
 			zap.String("uri", r.RequestURI),
@@ -88,13 +99,16 @@ func handleHTTP(w http.ResponseWriter, r *http.Request) {
 var directHTTP = httputil.ReverseProxy{
 	Director: func(r *http.Request) {
 		target := config.Rules().GetTarget(r.Host)
+		// this can happen in a reload transition
+		if target == nil {
+			panic(invalidHost)
+		}
 		r.URL.Host = target.Host
 		r.URL.Scheme = target.Scheme
 	},
 }
 
-func serveDirectHTTP(w http.ResponseWriter, r *http.Request) error {
-	var err error
+func serveDirectHTTP(w http.ResponseWriter, r *http.Request) (err error) {
 	defer func() {
 		if e := recover(); e != nil {
 			err = fmt.Errorf("direct proxy panic: %v", e)
@@ -104,21 +118,17 @@ func serveDirectHTTP(w http.ResponseWriter, r *http.Request) error {
 	return err
 }
 
-func handleDirectHTTP(w http.ResponseWriter, r *http.Request) error {
+func handleDirectHTTP(
+	w http.ResponseWriter, r *http.Request, challenge bool) error {
 	pass, err := turnstile.CheckCookie(w, r)
-	if !pass {
+	if pass {
+		return serveDirectHTTP(w, r)
+	}
+	if challenge {
 		return errors.Join(err, turnstile.Challenge(w))
 	}
-	return serveDirectHTTP(w, r)
-}
-
-func handleNonGetHTTP(w http.ResponseWriter, r *http.Request) error {
-	pass, err := turnstile.CheckCookie(w, r)
-	if !pass {
-		w.WriteHeader(http.StatusUnauthorized)
-		return err
-	}
-	return serveDirectHTTP(w, r)
+	w.WriteHeader(http.StatusUnauthorized)
+	return err
 }
 
 // cachedHTTP forwards cache-miss requests to upstream
@@ -129,10 +139,13 @@ var cachedHTTP = httputil.ReverseProxy{
 		r.Header.Del("Cookie")
 		r.URL.User = nil
 		// avoid caching empty body
-		if r.Method == "HEAD" {
-			r.Method = "GET"
+		if r.Method == http.MethodHead {
+			r.Method = http.MethodGet
 		}
 		target := config.Rules().GetTarget(r.Host)
+		if target == nil {
+			panic(invalidHost)
+		}
 		r.URL.Host = target.Host
 		r.URL.Scheme = target.Scheme
 	},
@@ -143,10 +156,9 @@ var cachedHTTP = httputil.ReverseProxy{
 	},
 }
 
-func handleCachedHTTP(w http.ResponseWriter, r *http.Request) error {
+func handleCachedHTTP(w http.ResponseWriter, r *http.Request) (err error) {
 	key := keygenHTTP(r)
 	entry, state := cache.Get(key)
-	var err error
 
 	// time.Now() adds noticeable CPU overhead on some platform,
 	// thus the condition is important
@@ -182,21 +194,32 @@ func handleCachedHTTP(w http.ResponseWriter, r *http.Request) error {
 				err = fmt.Errorf("cached proxy panic: %v", e)
 			}
 		}()
-		cw := &cacheWriterHTTP{w: w, e: entry}
+		cw := &cacheWriterHTTP{
+			w:   w,
+			e:   entry,
+			buf: bytes.NewBuffer(entry.Body),
+		}
 		cachedHTTP.ServeHTTP(cw, r)
 
-		cache.Commit(entry, key, !cw.filtered)
+		cache.Commit(entry, key, !cw.filtered && !cw.tooBig)
 		err = cw.err
 		if err != nil {
 			err = fmt.Errorf("serving fresh response: %w", err)
+		}
+		if cw.tooBig {
+			err = errors.Join(err, fmt.Errorf(
+				"response body (%s) exceeds max size, can't be cached",
+				util.ByteSize(len(cw.e.Body))))
 		}
 		return err
 	default:
 	}
 
 	// serve from cache
-	for h := range entry.Header {
-		w.Header().Set(h, entry.Header.Get(h))
+	for k := range entry.Header {
+		for _, v := range entry.Header[k] {
+			w.Header().Add(k, v)
+		}
 	}
 	w.WriteHeader(entry.StatusCode)
 	_, err = w.Write(entry.Body)
@@ -208,8 +231,12 @@ func handleCachedHTTP(w http.ResponseWriter, r *http.Request) error {
 
 // keygenHTTP generates cache key from HTTP request info
 func keygenHTTP(r *http.Request) cache.Hash {
+	rules := config.Rules()
 	h := xxh3.New128()
-	if config.Rules().CheckMobile &&
+	// from MDN docs: ...look for the string Mobi anywhere in
+	// the UA string. If the device is large enough that it's
+	// not marked with Mobi, you should serve your desktop site
+	if rules.CheckMobile &&
 		strings.Contains(r.Header.Get("User-Agent"), "Mobi") {
 		h.Write([]byte{1})
 	} else {
@@ -217,22 +244,25 @@ func keygenHTTP(r *http.Request) cache.Hash {
 	}
 	// append length to each string to ensure uniqueness
 	order := binary.NativeEndian
-	if !config.Rules().SingleTarget() {
+	if !rules.SingleTarget() {
 		binary.Write(h, order, uint16(len(r.Host)))
 		h.WriteString(r.Host)
 	}
+	r.URL.RawQuery = r.URL.Query().Encode() // sort
+	r.URL.Fragment = ""
 	uri := r.URL.RequestURI()
 	binary.Write(h, order, uint16(len(uri)))
 	h.WriteString(uri)
-	for _, name := range config.Rules().VaryHeaders {
-		value := r.Header.Get(name)
-		if value == "" {
+	// assume vary header values can't be arrays normally
+	for _, k := range rules.VaryHeaders {
+		v := r.Header.Get(k)
+		if v == "" {
 			continue
 		}
-		binary.Write(h, order, uint16(len(name)+len(value)+1))
-		h.WriteString(name)
+		binary.Write(h, order, uint16(len(k)+len(v)+1))
+		h.WriteString(k)
 		h.WriteString(":")
-		h.WriteString(value)
+		h.WriteString(v)
 	}
 	return h.Sum128()
 }
@@ -242,7 +272,9 @@ func keygenHTTP(r *http.Request) cache.Hash {
 type cacheWriterHTTP struct {
 	w        http.ResponseWriter
 	e        *cache.Entry
+	buf      *bytes.Buffer // wraps Entry.Body, don't read this
 	err      error
+	tooBig   bool // single entry hogs up too much cache capacity
 	filtered bool // if status code is not in whitelist
 }
 
@@ -253,7 +285,10 @@ func (cw *cacheWriterHTTP) Header() http.Header {
 
 // (implements http.ResponseWriter)
 func (cw *cacheWriterHTTP) Write(data []byte) (int, error) {
-	cw.e.Body = slices.Concat(cw.e.Body, data)
+	cw.buf.Write(data)
+	if !cw.tooBig && cw.buf.Len() > int(config.Cache().MaxBody) {
+		cw.tooBig = true
+	}
 	// suppress the orginal error to ensure response body
 	// can be fully copied into cache during multiple Write() calls
 	if cw.err == nil {
@@ -265,8 +300,8 @@ func (cw *cacheWriterHTTP) Write(data []byte) (int, error) {
 // (implements http.ResponseWriter)
 func (d *cacheWriterHTTP) WriteHeader(statusCode int) {
 	d.w.WriteHeader(statusCode)
-	if len(config.Rules().StatusFilter) > 0 &&
-		!slices.Contains(config.Rules().StatusFilter, statusCode) {
+	if r := config.Rules(); len(r.StatusFilter) > 0 &&
+		!slices.Contains(r.StatusFilter, statusCode) {
 		d.filtered = true
 	}
 	d.e.StatusCode = statusCode

@@ -10,6 +10,7 @@ import (
 
 type cache struct {
 	Capacity memory `json:"capacity" yaml:"capacity"`
+	MaxBody  memory `json:"max_body" yaml:"max_body"`
 }
 
 type server struct {
@@ -84,6 +85,7 @@ var cfg atomic.Pointer[everything]
 var defaults = everything{
 	Cache: cache{
 		Capacity: 300 << 20,
+		MaxBody:  225 << 20,
 	},
 	Server: server{
 		ListenAddr:   ":3456",

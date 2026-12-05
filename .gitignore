@@ -1,4 +1,5 @@
 .vscode/
+.tmp/
 vendor/
 greenhouse
 *.log

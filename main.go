@@ -55,6 +55,8 @@ func main() {
 			prepare("", false)
 		}
 	}()
+	// flush logs
+	defer func() { logger.Get().Sync() }()
 
 	if info, ok := debug.ReadBuildInfo(); ok {
 		logger.Get().Sugar().Infof("GREENHOUSE %s", info.Main.Version)
@@ -88,13 +90,13 @@ func prepare(targetOrFile string, isTarget bool) {
 	}
 	cfg, err := load(targetOrFile)
 
-	logger.Init()
+	logger.Init() // need a default logger even config has error
 	switch {
 	case err != nil && isTarget:
 		logger.Get().Fatal("invalid target", zap.Error(err))
 	case err != nil && !isReload:
-		if yerr, ok := err.(config.YAMLParserError); ok {
-			fmt.Fprintln(os.Stderr, yerr.FormatError(true, true))
+		if y, ok := err.(config.YAMLParserError); ok {
+			fmt.Fprintln(os.Stderr, y.FormatError(true, true))
 			os.Exit(1)
 		}
 		logger.Get().Fatal("invalid config", zap.Error(err))
@@ -102,9 +104,10 @@ func prepare(targetOrFile string, isTarget bool) {
 		logger.Get().Info("config reloaded")
 	case err != nil && isReload:
 		logger.Get().Warn(
-			"reloading config failed, nothing changed", zap.Error(err))
+			"can't reload config, nothing changed", zap.Error(err))
 		return
 	}
+
 	turnstile.Init()
 	if cfg != nil {
 		logger.Get().Debug("current config", zap.Any("values", cfg))
