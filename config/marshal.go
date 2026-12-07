@@ -21,10 +21,10 @@ func (m memory) MarshalYAML() ([]byte, error) {
 	return []byte(util.ByteSize(int(m))), nil
 }
 
-func (m *memory) UnmarshalJSON(data []byte) error {
+func (m *memory) unmarshal(
+	data []byte, um func([]byte, any) error) error {
 	var s string
-	err := json.Unmarshal(data, &s)
-	if err != nil {
+	if err := um(data, &s); err != nil {
 		return err
 	}
 	size, err := util.ParseByteSize(s)
@@ -34,17 +34,12 @@ func (m *memory) UnmarshalJSON(data []byte) error {
 	return err
 }
 
+func (m *memory) UnmarshalJSON(data []byte) error {
+	return m.unmarshal(data, json.Unmarshal)
+}
+
 func (m *memory) UnmarshalYAML(data []byte) error {
-	var s string
-	err := yaml.Unmarshal(data, &s)
-	if err != nil {
-		return err
-	}
-	size, err := util.ParseByteSize(s)
-	if err == nil {
-		*m = memory(size)
-	}
-	return err
+	return m.unmarshal(data, yaml.Unmarshal)
 }
 
 type duration struct {
@@ -64,30 +59,25 @@ func (d duration) MarshalYAML() ([]byte, error) {
 	return []byte(d.Val.String()), nil
 }
 
-func (d *duration) UnmarshalJSON(data []byte) error {
+func (d *duration) unmarshal(
+	data []byte, um func([]byte, any) error) error {
 	var s string
-	err := json.Unmarshal(data, &s)
-	if err != nil {
+	if err := um(data, &s); err != nil {
 		return err
 	}
-	pd, err := time.ParseDuration(s)
+	p, err := time.ParseDuration(s)
 	if err == nil {
-		d.Val = pd
+		d.Val = p
 	}
 	return err
 }
 
+func (d *duration) UnmarshalJSON(data []byte) error {
+	return d.unmarshal(data, json.Unmarshal)
+}
+
 func (d *duration) UnmarshalYAML(data []byte) error {
-	var s string
-	err := yaml.Unmarshal(data, &s)
-	if err != nil {
-		return err
-	}
-	pd, err := time.ParseDuration(s)
-	if err == nil {
-		d.Val = pd
-	}
-	return err
+	return d.unmarshal(data, yaml.Unmarshal)
 }
 
 type urlurl struct {
@@ -108,7 +98,14 @@ func (u urlurl) clone() urlurl {
 }
 
 func (u *urlurl) valid() bool {
-	return u.Val.Host != "" && u.Val.Scheme != ""
+	return u.Val != nil && u.Val.Host != "" && u.Val.Scheme != ""
+}
+
+func (u *urlurl) String() string {
+	if u.Val == nil {
+		return ""
+	}
+	return u.Val.String()
 }
 
 // (implements JSON encoding)
@@ -126,31 +123,26 @@ func (u urlurl) MarshalYAML() ([]byte, error) {
 	return []byte(u.Val.String()), nil
 }
 
-func (u *urlurl) UnmarshalJSON(data []byte) error {
+func (u *urlurl) unmarshal(
+	data []byte, um func([]byte, any) error) error {
 	var s string
-	err := json.Unmarshal(data, &s)
-	if err != nil {
+	if err := um(data, &s); err != nil {
 		return err
 	}
-	pu, err := url.Parse(s)
+	if s == "" {
+		return nil
+	}
+	p, err := url.Parse(s)
 	if err == nil {
-		u.Val = pu
+		u.Val = p
 	}
 	return err
 }
 
+func (u *urlurl) UnmarshalJSON(data []byte) error {
+	return u.unmarshal(data, json.Unmarshal)
+}
+
 func (u *urlurl) UnmarshalYAML(data []byte) error {
-	var s string
-	err := yaml.Unmarshal(data, &s)
-	if err != nil {
-		return err
-	}
-	if len(s) == 0 {
-		return nil
-	}
-	pu, err := url.Parse(s)
-	if err == nil {
-		u.Val = pu
-	}
-	return err
+	return u.unmarshal(data, yaml.Unmarshal)
 }

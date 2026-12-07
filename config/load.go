@@ -137,12 +137,12 @@ func LoadFile(file string) (*everything, error) {
 		for _, t := range tmp.Rules.Targets {
 			if !t.valid() {
 				return nil, fmt.Errorf(
-					"incomplete target url: '%s'", t.Val)
+					"incomplete target url: '%s'", &t)
 			}
 		}
 	} else if !tmp.Rules.Target.valid() {
 		return nil, fmt.Errorf(
-			"incomplete target url: '%s'", tmp.Rules.Target.Val)
+			"incomplete target url: '%s'", &tmp.Rules.Target)
 	}
 
 	// handle optional fields, use default or old value if absent
