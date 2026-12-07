@@ -183,6 +183,7 @@ func handleCachedHTTP(w http.ResponseWriter, r *http.Request) (err error) {
 			zap.Any("header", r.Header),
 			zap.String("client", util.GetRealIP(r)))
 
+		// note this check can modify res header
 		pass, err := turnstile.CheckCookie(w, r)
 		if !pass {
 			cache.Commit(entry, key, false)
@@ -195,11 +196,11 @@ func handleCachedHTTP(w http.ResponseWriter, r *http.Request) (err error) {
 			}
 		}()
 		cw := &cacheWriterHTTP{
-			w:   w,
-			e:   entry,
-			buf: bytes.NewBuffer(entry.Body),
+			w: w,
+			e: entry,
 		}
 		cachedHTTP.ServeHTTP(cw, r)
+		entry.Body = cw.buf.Bytes()
 
 		cache.Commit(entry, key, !cw.filtered && !cw.tooBig)
 		err = cw.err
@@ -222,6 +223,9 @@ func handleCachedHTTP(w http.ResponseWriter, r *http.Request) (err error) {
 		}
 	}
 	w.WriteHeader(entry.StatusCode)
+	if r.Method == http.MethodHead { // actually optional
+		return nil
+	}
 	_, err = w.Write(entry.Body)
 	if err != nil {
 		err = fmt.Errorf("serving cached response: %w", err)
@@ -238,6 +242,11 @@ func keygenHTTP(r *http.Request) cache.Hash {
 	// not marked with Mobi, you should serve your desktop site
 	if rules.CheckMobile &&
 		strings.Contains(r.Header.Get("User-Agent"), "Mobi") {
+		h.Write([]byte{1})
+	} else {
+		h.Write([]byte{0})
+	}
+	if r.Method == http.MethodOptions {
 		h.Write([]byte{1})
 	} else {
 		h.Write([]byte{0})
@@ -272,7 +281,7 @@ func keygenHTTP(r *http.Request) cache.Hash {
 type cacheWriterHTTP struct {
 	w        http.ResponseWriter
 	e        *cache.Entry
-	buf      *bytes.Buffer // wraps Entry.Body, don't read this
+	buf      bytes.Buffer
 	err      error
 	tooBig   bool // single entry hogs up too much cache capacity
 	filtered bool // if status code is not in whitelist
@@ -292,6 +301,7 @@ func (cw *cacheWriterHTTP) Write(data []byte) (int, error) {
 	// suppress the orginal error to ensure response body
 	// can be fully copied into cache during multiple Write() calls
 	if cw.err == nil {
+		// http package detects HEAD requests for us, so this is ok
 		_, cw.err = cw.w.Write(data)
 	}
 	return len(data), nil
@@ -306,4 +316,5 @@ func (d *cacheWriterHTTP) WriteHeader(statusCode int) {
 	}
 	d.e.StatusCode = statusCode
 	d.e.Header = d.w.Header().Clone()
+	d.e.Header.Del("Set-Cookie") // may contain turnstile cookies
 }
