@@ -12,6 +12,10 @@ import (
 
 type memory int
 
+func (m *memory) Lt(value int) bool {
+	return int(*m) < value
+}
+
 // (implements JSON encoding)
 func (m *memory) MarshalText() ([]byte, error) {
 	return []byte(util.ByteSize(int(*m))), nil

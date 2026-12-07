@@ -13,73 +13,124 @@ import (
 	"github.com/klinoklaz/greenhouse/util"
 )
 
+var clock atomic.Uint32 // reduce sys time queries
+
+func advance() {
+	for {
+		time.Sleep(time.Second)
+		clock.Add(1)
+	}
+}
+
+const (
+	interval = 3600
+	// EMA factor (24 periods, 1h/period)
+	smoothing = 2. / (24 + 1)
+)
+
 // counter is the frequency counter
 type counter struct {
-	flag     atomic.Int32
-	lastCalc time.Time
-	cnt      atomic.Uint32
-	ema      uint32 // exponential moving avg
+	// 1-bit flag + 1-bit init mark + 30-bit timestamp + 32-bit EMA
+	data atomic.Int64
+	cnt  atomic.Uint32
 }
 
-func (e *counter) incr() {
-	// ABA prevention:
-	//  1. load [0 + 31-bit old version no.]
-	//  2. modify to [1 + 31-bit new version no.]
-	//  3. business logic
-	//  4. revert the prefix bit back to 0
-	// if someone else loads the old value simultaneously,
-	// the CAS will inevitably fail
-	flag := e.flag.Load()
-	if elapsed := time.Since(e.lastCalc); elapsed < 1*time.Hour ||
-		flag < 0 ||
-		!e.flag.CompareAndSwap(flag, (flag+1)|math.MinInt32) {
-		e.cnt.Add(1)
-	} else {
-		e.calcEma(elapsed, flag == 0)
-		e.flag.And(math.MaxInt32)
+func (c *counter) init() {
+	t := clock.Load()
+	c.data.Store(int64(t<<2)<<30 | 1<<62)
+}
+
+// update calculates the EMA for completed periods
+func (c *counter) update() {
+	data := c.data.Load()
+	// first bit set means concurrent update
+	if data < 0 {
+		return
 	}
+	t := clock.Load()
+	ts := uint32(data>>32) & (math.MaxUint32 >> 2)
+	elapsed := t - ts
+	// incomplete period
+	if elapsed < interval {
+		return
+	}
+	// this doesn't have ABA problem since the whole
+	// value will change after successful update
+	if !c.data.CompareAndSwap(data, data^(-1<<63)) {
+		return
+	}
+	cnt := c.cnt.Load()
+	var ema float64
+	if data&(1<<62) == 1<<62 {
+		ema = float64(cnt) // previous period not exist
+	} else {
+		ema = float64(uint32(data))
+	}
+	ema = smoothing*float64(cnt) + ema*(1-smoothing)
+	// take care of empty periods, chronology:
+	// last update -> cnt incr -> n empty periods -> now
+	if n := elapsed / interval; n > 1 {
+		ema *= math.Pow(1-smoothing, float64(n-1))
+	}
+	c.cnt.Add(^(cnt - 1)) // subtract old value
+	c.data.Store((int64(t<<2) << 30) | int64(uint32(ema)))
 }
 
-// (not concurrent safe)
-func (e *counter) calcEma(elapsed time.Duration, init bool) {
-	const α = 2. / (24 + 1)
-	cnt := e.cnt.Load()
-	e.cnt.Add(^(cnt - 1)) // subtract old value
-	if init {
-		e.ema = cnt
-	} else {
-		prevSeq := (1 - α) * float64(e.ema)
-		// take account of empty periods
-		if p := math.Floor(elapsed.Hours()); p > 1 {
-			prevSeq *= math.Pow(1-α, p-1)
+func (c *counter) count() {
+	c.update()
+	c.cnt.Add(1)
+}
+
+// realtime calculates an estimated EMA at arbitrary point in time
+func (c *counter) realtime() uint32 {
+	data := c.data.Load()
+	for {
+		// should have used a mutex
+		if data >= 0 &&
+			c.data.CompareAndSwap(data, data^(-1<<63)) {
+			break
 		}
-		ema := α*float64(cnt) + prevSeq
-		e.ema = uint32(math.Ceil(ema))
+		time.Sleep(time.Microsecond)
+		data = c.data.Load()
 	}
-	e.lastCalc = time.Now()
-}
-
-// (not concurrent safe)
-func (e *counter) estimate() uint32 {
-	elapsed := time.Since(e.lastCalc)
-	// avoid manual calculation near an epoch transition
-	// where e.cnt and e.ema can be inconsistant
-	if elapsed < 10*time.Second {
-		return e.ema
+	// ABA isn't a problem since nothing is updated
+	defer c.data.Store(data)
+	t := clock.Load()
+	ts := uint32(data>>32) & (math.MaxUint32 >> 2)
+	elapsed := t - ts
+	if elapsed == 0 {
+		return uint32(data)
 	}
-	flag := e.flag.Load()
-	if elapsed > time.Hour-10*time.Second {
-		e.calcEma(elapsed, flag == 0)
-		return e.ema
+	n := elapsed / interval
+	// calculate last full period EMA
+	cnt := c.cnt.Load()
+	var ema float64
+	if data&(1<<62) == 1<<62 {
+		if n < 1 {
+			return cnt * interval / elapsed
+		}
+		ema = float64(cnt)
+	} else {
+		ema = float64(uint32(data))
 	}
-	const α = 2. / (24 + 1)
-	cnt := e.cnt.Load()
-	estCnt := float64(cnt) * float64(time.Hour) / float64(elapsed)
-	if flag == 0 {
-		return uint32(math.Ceil(estCnt))
+	// chronology:
+	// last update -> cnt incr -> n empty periods
+	// -> incomplete empty period -> now
+	if n >= 1 {
+		ema = smoothing*float64(cnt) + ema*(1-smoothing)
+		ema *= math.Pow(1-smoothing, float64(n-1))
+		cnt = 0
 	}
-	estEma := α*estCnt + (1-α)*float64(e.ema)
-	return uint32(math.Ceil(estEma))
+	r := float64(elapsed%interval) / float64(interval)
+	if r == 0 {
+		return uint32(ema)
+	}
+	// apply Continuous Time-Weighted Decay:
+	// realtime soomthing factor is
+	// proportional to the constant one
+	factor := 1 - math.Pow(1-smoothing, r)
+	// cnt / r = full period estimation
+	return uint32(float64(cnt)/r*factor + ema*(1-factor))
 }
 
 type Hash = xxh3.Uint128
@@ -96,16 +147,16 @@ type Entry struct {
 
 func newEntry() *Entry {
 	e := &Entry{}
+	e.hit.init()
 	ch := make(chan util.Void)
 	e.ready.Store(&ch)
-	e.hit.lastCalc = time.Now()
 	return e
 }
 
 // cmp defines ordering of entries in LFU eviction
 // (not concurrent safe)
 func (e *Entry) cmp(ee *Entry) int {
-	return int(int64(e.hit.estimate()) - int64(ee.hit.estimate()))
+	return int(int64(e.hit.realtime()) - int64(ee.hit.realtime()))
 }
 
 // admitted can be used to determine if Entry
@@ -121,7 +172,7 @@ func (e *Entry) admit() {
 }
 
 // hSize returns estimated header byte size,
-// this is usable only if e.admitted() returns true
+// this is usable only after entry admitted to pool
 func (e *Entry) hSize() int {
 	size := 0
 	for k, vs := range e.Header {

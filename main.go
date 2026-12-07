@@ -10,7 +10,6 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/klinoklaz/greenhouse/cache"
 	"github.com/klinoklaz/greenhouse/config"
 	"github.com/klinoklaz/greenhouse/logger"
 	"github.com/klinoklaz/greenhouse/server"
@@ -66,7 +65,6 @@ func main() {
 		go server.Debug(debugPort)
 	}
 
-	cache.Init()
 	shutdown := make(chan os.Signal, 1)
 	exit := make(chan util.Void)
 	signal.Notify(shutdown, syscall.SIGTERM, syscall.SIGINT)

@@ -12,17 +12,19 @@ import (
 	"github.com/zeebo/xxh3"
 )
 
+// estimated total size in bytes, protected by dupLookup.mu
+var totalSizeEst int
+
 type lookup struct {
-	table   map[Hash][]*Entry
-	mu      sync.Mutex
-	estSize int // estimated total size in bytes
+	table map[Hash][]*Entry
+	mu    sync.Mutex
 }
 
 // (not concurrent safe, lock l.mu before use)
-func (l *lookup) delete(e *Entry) {
+func (l *lookup) delete(e *Entry) (completely bool) {
 	list, ok := l.table[e.digest]
 	if !ok {
-		return
+		return true
 	}
 	// is it possible same pointer can be
 	// saved multiple times?
@@ -32,19 +34,19 @@ func (l *lookup) delete(e *Entry) {
 			del = append(del, i)
 		}
 	}
-	// idempotentcy
+	// can happen in concurrent delete?
 	if len(del) == 0 {
-		return
+		return true
 	}
 	for i := range slices.Backward(del) {
 		list = slices.Delete(list, i, i+1)
 	}
-	l.estSize -= e.hSize()
 	if len(list) > 0 {
 		l.table[e.digest] = list
+		return false
 	} else {
-		l.estSize -= len(e.Body)
 		delete(l.table, e.digest)
+		return true
 	}
 }
 
@@ -68,7 +70,7 @@ type store struct {
 // pool is the main cache pool
 var pool = store{
 	data:    make(map[Hash]*Entry),
-	toEvict: make(chan util.Void),
+	toEvict: make(chan util.Void, 1),
 }
 
 func evict() {
@@ -95,14 +97,20 @@ func evict() {
 		slices.SortFunc(list, func(a, b item) int {
 			return a.v.cmp(b.v)
 		})
+		// the actual deletion
 		for _, i := range list {
-			dupLookup.delete(i.v)
+			// headers aren't shared,
+			// gauranteed to be gc'ed
+			totalSizeEst -= i.v.hSize()
+			// bodies may be shared
+			if dupLookup.delete(i.v) {
+				totalSizeEst -= len(i.v.Body)
+			}
 			delete(pool.data, i.k)
-			if dupLookup.estSize <= int(goal) {
+			if !goal.Lt(totalSizeEst) {
 				break
 			}
 		}
-
 		// statisitics
 		pool.evictionCnt++
 		pool.lastEvict = t
@@ -113,9 +121,9 @@ func evict() {
 	}
 }
 
-// (not idempotent)
-func Init() {
+func init() {
 	go evict()
+	go advance()
 }
 
 const (
@@ -126,7 +134,7 @@ const (
 
 func afterFound(e *Entry) int8 {
 	pool.hit.Add(1)
-	e.hit.incr()
+	e.hit.count()
 	if e.admitted() {
 		return Ok
 	} else {
@@ -170,7 +178,10 @@ func Del(key Hash) {
 	// delete lookup entry first
 	// to prevent e.Body being reused
 	dupLookup.mu.Lock()
-	dupLookup.delete(e)
+	totalSizeEst -= e.hSize()
+	if dupLookup.delete(e) {
+		totalSizeEst -= len(e.Body)
+	}
 	dupLookup.mu.Unlock()
 	// check again to ensure
 	// idempotency in concurrent delete
@@ -198,11 +209,23 @@ func Commit(e *Entry, key Hash, admit bool) {
 		close(*e.ready.Load())
 		e.admit()
 	}()
-	hSize := e.hSize()
+	var sharedBody bool
 
 	dupLookup.mu.Lock()
-	defer dupLookup.mu.Unlock()
-	dupLookup.estSize += hSize
+	defer func() {
+		totalSizeEst += e.hSize()
+		if !sharedBody {
+			totalSizeEst += len(e.Body)
+		}
+		// trigger eviction
+		if config.Cache().Capacity.Lt(totalSizeEst) {
+			select {
+			case pool.toEvict <- util.VoidVal:
+			default:
+			}
+		}
+		dupLookup.mu.Unlock()
+	}()
 	// if body size is no bigger than pointer size,
 	// it's not worth deduplicating by saving a copy of *Entry
 	if len(e.Body) <= bits.UintSize/8 {
@@ -212,17 +235,9 @@ func Commit(e *Entry, key Hash, admit bool) {
 	list := dupLookup.table[e.digest]
 	// merge duplication
 	if len(list) > 0 {
+		sharedBody = true
 		// that's why defer e.ready broadcast
 		e.Body = list[0].Body
-	} else {
-		dupLookup.estSize += len(e.Body)
 	}
 	dupLookup.table[e.digest] = append(list, e)
-	// trigger eviction
-	if dupLookup.estSize > int(config.Cache().Capacity) {
-		select {
-		case pool.toEvict <- util.VoidVal:
-		default:
-		}
-	}
 }

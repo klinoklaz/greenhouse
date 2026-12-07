@@ -295,7 +295,7 @@ func (cw *cacheWriterHTTP) Header() http.Header {
 // (implements http.ResponseWriter)
 func (cw *cacheWriterHTTP) Write(data []byte) (int, error) {
 	cw.buf.Write(data)
-	if !cw.tooBig && cw.buf.Len() > int(config.Cache().MaxBody) {
+	if !cw.tooBig && config.Cache().MaxBody.Lt(cw.buf.Len()) {
 		cw.tooBig = true
 	}
 	// suppress the orginal error to ensure response body
