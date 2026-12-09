@@ -253,10 +253,8 @@ func keygenHTTP(r *http.Request) cache.Hash {
 	}
 	// append length to each string to ensure uniqueness
 	order := binary.NativeEndian
-	if !rules.SingleTarget() {
-		binary.Write(h, order, uint16(len(r.Host)))
-		h.WriteString(r.Host)
-	}
+	binary.Write(h, order, uint16(len(r.Host)))
+	h.WriteString(r.Host)
 	r.URL.RawQuery = r.URL.Query().Encode() // sort
 	r.URL.Fragment = ""
 	uri := r.URL.RequestURI()

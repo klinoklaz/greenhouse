@@ -128,19 +128,13 @@ func LoadFile(file string) (*everything, error) {
 		return nil, fmt.Errorf("parsing config: %w", err)
 	}
 
-	// can't switch between single- & multi-target on the fly,
-	// it will change generated hash key
-	if !tmp.Rules.SingleTarget() && !Rules().SingleTarget() {
-		if len(tmp.Rules.Targets) == 0 {
-			return nil, errors.New("no target url provided")
+	for h, t := range tmp.Rules.Targets {
+		if !t.valid() {
+			return nil, fmt.Errorf(
+				"incomplete url in targets: '%s: %s'", h, &t)
 		}
-		for _, t := range tmp.Rules.Targets {
-			if !t.valid() {
-				return nil, fmt.Errorf(
-					"incomplete target url: '%s'", &t)
-			}
-		}
-	} else if !tmp.Rules.Target.valid() {
+	}
+	if tmp.Rules.SingleTarget() && !tmp.Rules.Target.valid() {
 		return nil, fmt.Errorf(
 			"incomplete target url: '%s'", &tmp.Rules.Target)
 	}
