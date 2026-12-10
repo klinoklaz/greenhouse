@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/textproto"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -138,6 +139,8 @@ func LoadFile(file string) (*everything, error) {
 		return nil, fmt.Errorf(
 			"incomplete target url: '%s'", &tmp.Rules.Target)
 	}
+	tmp.Server.RealIPHeader = textproto.CanonicalMIMEHeaderKey(
+		strings.TrimSpace(tmp.Server.RealIPHeader))
 
 	// handle optional fields, use default or old value if absent
 	if tmp.Cache.Capacity <= 0 {

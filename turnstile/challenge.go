@@ -129,7 +129,8 @@ func CheckCookie(w http.ResponseWriter, r *http.Request) (
 	if err != nil {
 		return false, nil
 	}
-	ip, _, _ := net.SplitHostPort(util.GetRealIP(r))
+	ip, _, _ := net.SplitHostPort(util.GetRealIP(r,
+		config.Server().RealIPHeader))
 	err = verify(token.Value, ip, r.Context())
 	if err != nil {
 		return false, fmt.Errorf(

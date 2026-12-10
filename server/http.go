@@ -91,7 +91,8 @@ func handleHTTP(w http.ResponseWriter, r *http.Request) {
 			zap.String("method", r.Method),
 			zap.String("host", r.Host),
 			zap.String("uri", r.RequestURI),
-			zap.String("client", util.GetRealIP(r)))
+			zap.String("client",
+				util.GetRealIP(r, config.Server().RealIPHeader)))
 	}
 }
 
@@ -159,13 +160,14 @@ var cachedHTTP = httputil.ReverseProxy{
 func handleCachedHTTP(w http.ResponseWriter, r *http.Request) (err error) {
 	key := keygenHTTP(r)
 	entry, state := cache.Get(key)
+	srv := config.Server()
 
 	// time.Now() adds noticeable CPU overhead on some platform,
 	// thus the condition is important
 	if state != cache.Ok {
 		ctx, cancel := context.WithDeadlineCause(
 			r.Context(),
-			time.Now().Add(config.Server().FetchTimeout.Val),
+			time.Now().Add(srv.FetchTimeout.Val),
 			errors.New("timeout while fetching upstream"))
 		defer cancel()
 		r = r.WithContext(ctx)
@@ -181,7 +183,8 @@ func handleCachedHTTP(w http.ResponseWriter, r *http.Request) (err error) {
 			zap.String("host", r.Host),
 			zap.String("uri", r.RequestURI),
 			zap.Any("header", r.Header),
-			zap.String("client", util.GetRealIP(r)))
+			zap.String("client",
+				util.GetRealIP(r, srv.RealIPHeader)))
 
 		// note this check can modify res header
 		pass, err := turnstile.CheckCookie(w, r)

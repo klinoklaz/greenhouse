@@ -14,21 +14,20 @@ type Void struct{}
 
 var VoidVal = Void{}
 
-// (not ip-spoofing safe)
-func GetRealIP(r *http.Request) string {
-	if ip := r.Header.Get("X-Forwarded-For"); ip != "" {
-		ip, _, _ = strings.Cut(ip, ",")
+func GetRealIP(r *http.Request, header string) string {
+	if header == "" {
+		return r.RemoteAddr
+	}
+	if header == "X-Forwarded-For" {
+		ip, _, _ := strings.Cut(r.Header.Get(header), ",")
 		return ip
 	}
-	if ip := r.Header.Get("X-Real-IP"); ip != "" {
-		return ip
-	}
-	return r.RemoteAddr
+	return r.Header.Get(header)
 }
 
-// (not ip-spoofing safe)
-func GetParsedRealIP(r *http.Request) (netip.Addr, error) {
-	ip, _, err := net.SplitHostPort(GetRealIP(r))
+func GetParsedRealIP(r *http.Request, header string) (
+	netip.Addr, error) {
+	ip, _, err := net.SplitHostPort(GetRealIP(r, header))
 	if err != nil {
 		return netip.Addr{}, err
 	}

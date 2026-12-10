@@ -19,6 +19,7 @@ type server struct {
 	ReadTimeout  duration `json:"read_timeout" yaml:"read_timeout"`
 	WriteTimeout duration `json:"write_timeout" yaml:"write_timeout"`
 	FetchTimeout duration `json:"fetch_timeout" yaml:"fetch_timeout"`
+	RealIPHeader string   `json:"real_ip_header" yaml:"real_ip_header"`
 }
 
 type turnstile struct {

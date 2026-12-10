@@ -20,6 +20,11 @@ server:
   # Cancel request if upstream doesn't respond within this
   # duration, values <= 0 are ignored
   fetch_timeout: 30s
+  # Set a trusted "forwarded for" header to prevent IP
+  # spoofing, e.g. if your server is behind cloudflare, you
+  # can set this to CF-Connecting-IP. Make sure untrusted
+  # IPs are deleted if you want to use X-Forwarded-For
+  real_ip_header: ""
 log:
   # Log level, e.g. debug, info, warn, error, panic, fatal
   level: info
