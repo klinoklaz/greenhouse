@@ -7,12 +7,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/zeebo/xxh3"
+
 	"github.com/klinoklaz/greenhouse/config"
 	"github.com/klinoklaz/greenhouse/util"
-	"github.com/zeebo/xxh3"
 )
 
-// estimated total size in bytes, protected by dupLookup.mu
+// estimated total size in bytes, protected by dups.mu
 var totalSizeEst int
 
 type lookup struct {
@@ -50,9 +51,9 @@ func (l *lookup) delete(e *Entry) (completely bool) {
 	}
 }
 
-// dupLookup is the lookup table
-// that records unique body hashes for deduplication
-var dupLookup = lookup{
+// dups is the lookup table that records
+// unique body hashes for deduplication
+var dups = lookup{
 	table: make(map[Hash][]*Entry),
 }
 
@@ -60,17 +61,16 @@ type store struct {
 	data      map[Hash]*Entry
 	mu        sync.RWMutex
 	hit, miss atomic.Uint64
-	toEvict   chan util.Void
+	sigEvict  chan util.Void
 
-	evictionCnt      int
-	lastEvict        time.Time
-	lastEvictionCost time.Duration
+	evictionCnt  uint // number of evicted items
+	evictionCost time.Duration
 }
 
 // pool is the main cache pool
 var pool = store{
-	data:    make(map[Hash]*Entry),
-	toEvict: make(chan util.Void, 1),
+	data:     make(map[Hash]*Entry),
+	sigEvict: make(chan util.Void, 1),
 }
 
 func evict() {
@@ -78,51 +78,51 @@ func evict() {
 		k Hash
 		v *Entry
 	}
-	for range pool.toEvict {
-		// shrink the pool size to a portion of capacity
-		// to prevent constant triggering of eviction
-		goal := config.Cache().Capacity * 4 / 5
+	// shrink the pool size to a portion of capacity
+	// to prevent constant triggering of eviction
+	goal := config.Cache().Capacity * 4 / 5
 
-		t := time.Now()
-		pool.mu.Lock()
-		dupLookup.mu.Lock()
-
-		// the easy way: sort + traverse
-		list := make([]item, 0, len(pool.data))
-		for k, v := range pool.data {
-			if v.admitted() {
-				list = append(list, item{k: k, v: v})
-			}
-		}
-		slices.SortFunc(list, func(a, b item) int {
-			return a.v.cmp(b.v)
-		})
-		// the actual deletion
-		for _, i := range list {
-			// headers aren't shared,
-			// gauranteed to be gc'ed
-			totalSizeEst -= i.v.hSize()
-			// bodies may be shared
-			if dupLookup.delete(i.v) {
-				totalSizeEst -= len(i.v.Body)
-			}
-			delete(pool.data, i.k)
-			if !goal.Lt(totalSizeEst) {
-				break
-			}
-		}
-		// statisitics
-		pool.evictionCnt++
-		pool.lastEvict = t
-		pool.lastEvictionCost = time.Since(t)
-
+	t := time.Now()
+	pool.mu.Lock()
+	dups.mu.Lock()
+	defer func() {
+		pool.evictionCost += time.Since(t)
 		pool.mu.Unlock()
-		dupLookup.mu.Unlock()
+		dups.mu.Unlock()
+	}()
+
+	// the easy way: sort + traverse
+	list := make([]item, 0, len(pool.data))
+	for k, v := range pool.data {
+		if v.admitted() {
+			list = append(list, item{k: k, v: v})
+		}
+	}
+	slices.SortFunc(list, func(a, b item) int {
+		return a.v.cmp(b.v)
+	})
+	// the actual deletion
+	for _, i := range list {
+		if !goal.Lt(totalSizeEst) {
+			break
+		}
+		pool.evictionCnt++
+		// bodies may be shared
+		if dups.delete(i.v) {
+			totalSizeEst -= len(i.v.Body)
+		}
+		delete(pool.data, i.k)
+		// headers aren't shared, gauranteed to be gc'ed
+		totalSizeEst -= i.v.hSize()
 	}
 }
 
 func init() {
-	go evict()
+	go func() {
+		for range pool.sigEvict {
+			evict()
+		}
+	}()
 	go advance()
 }
 
@@ -177,12 +177,12 @@ func Del(key Hash) {
 	}
 	// delete lookup entry first
 	// to prevent e.Body being reused
-	dupLookup.mu.Lock()
+	dups.mu.Lock()
 	totalSizeEst -= e.hSize()
-	if dupLookup.delete(e) {
+	if dups.delete(e) {
 		totalSizeEst -= len(e.Body)
 	}
-	dupLookup.mu.Unlock()
+	dups.mu.Unlock()
 	// check again to ensure
 	// idempotency in concurrent delete
 	pool.mu.Lock()
@@ -211,7 +211,7 @@ func Commit(e *Entry, key Hash, admit bool) {
 	}()
 	var sharedBody bool
 
-	dupLookup.mu.Lock()
+	dups.mu.Lock()
 	defer func() {
 		totalSizeEst += e.hSize()
 		if !sharedBody {
@@ -220,11 +220,11 @@ func Commit(e *Entry, key Hash, admit bool) {
 		// trigger eviction
 		if config.Cache().Capacity.Lt(totalSizeEst) {
 			select {
-			case pool.toEvict <- util.VoidVal:
+			case pool.sigEvict <- util.VoidVal:
 			default:
 			}
 		}
-		dupLookup.mu.Unlock()
+		dups.mu.Unlock()
 	}()
 	// if body size is no bigger than pointer size,
 	// it's not worth deduplicating by saving a copy of *Entry
@@ -232,12 +232,12 @@ func Commit(e *Entry, key Hash, admit bool) {
 		return
 	}
 	e.digest = xxh3.Hash128(e.Body)
-	list := dupLookup.table[e.digest]
+	list := dups.table[e.digest]
 	// merge duplication
 	if len(list) > 0 {
 		sharedBody = true
 		// that's why defer e.ready broadcast
 		e.Body = list[0].Body
 	}
-	dupLookup.table[e.digest] = append(list, e)
+	dups.table[e.digest] = append(list, e)
 }
