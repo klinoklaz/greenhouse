@@ -67,7 +67,8 @@ type store struct {
 	evictionCost time.Duration
 }
 
-// pool is the main cache pool
+// pool is the main cache pool.
+// locking order is before dups
 var pool = store{
 	data:     make(map[Hash]*Entry),
 	sigEvict: make(chan util.Void, 1),
@@ -168,28 +169,19 @@ func Get(key Hash) (e *Entry, state int8) {
 }
 
 func Del(key Hash) {
-	// avoid interleaving locks whenever possible
-	pool.mu.RLock()
+	pool.mu.Lock()
+	dups.mu.Lock()
+	defer pool.mu.Unlock()
+	defer dups.mu.Unlock()
 	e := pool.data[key]
-	pool.mu.RUnlock()
 	if e == nil || !e.admitted() {
 		return
 	}
-	// delete lookup entry first
-	// to prevent e.Body being reused
-	dups.mu.Lock()
+	delete(pool.data, key)
 	totalSizeEst -= e.hSize()
 	if dups.delete(e) {
 		totalSizeEst -= len(e.Body)
 	}
-	dups.mu.Unlock()
-	// check again to ensure
-	// idempotency in concurrent delete
-	pool.mu.Lock()
-	if pool.data[key] == e {
-		delete(pool.data, key)
-	}
-	pool.mu.Unlock()
 }
 
 // Commit is called after a cache miss (which results in
