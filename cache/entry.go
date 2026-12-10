@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -30,41 +31,39 @@ const (
 
 // counter is the frequency counter
 type counter struct {
-	// 1-bit flag + 1-bit init mark + 30-bit timestamp + 32-bit EMA
-	data atomic.Int64
+	mu   sync.Mutex
+	meta int32 // 1-bit init mark + 31-bit timestamp
+	ema  uint32
 	cnt  atomic.Uint32
 }
 
 func (c *counter) init() {
 	t := clock.Load()
-	c.data.Store(int64(t<<2)<<30 | 1<<62)
+	c.meta = (-1 << 31) | int32(t)
 }
 
 // update calculates the EMA for completed periods
 func (c *counter) update() {
-	data := c.data.Load()
-	// first bit set means concurrent update
-	if data < 0 {
+	// only one in multiple concurrent
+	// updates needs to succeed
+	if !c.mu.TryLock() {
 		return
 	}
+	defer c.mu.Unlock()
 	t := clock.Load()
-	ts := uint32(data>>32) & (math.MaxUint32 >> 2)
+	ts := uint32(c.meta) & math.MaxInt32
 	elapsed := t - ts
 	// incomplete period
 	if elapsed < interval {
 		return
 	}
-	// this doesn't have ABA problem since the whole
-	// value will change after successful update
-	if !c.data.CompareAndSwap(data, data^(-1<<63)) {
-		return
-	}
 	cnt := c.cnt.Load()
 	var ema float64
-	if data&(1<<62) == 1<<62 {
-		ema = float64(cnt) // previous period not exist
+	// first bit set means previous period not exist
+	if c.meta < 0 {
+		ema = float64(cnt)
 	} else {
-		ema = float64(uint32(data))
+		ema = float64(c.ema)
 	}
 	ema = smoothing*float64(cnt) + ema*(1-smoothing)
 	// take care of empty periods, chronology:
@@ -73,7 +72,8 @@ func (c *counter) update() {
 		ema *= math.Pow(1-smoothing, float64(n-1))
 	}
 	c.cnt.Add(^(cnt - 1)) // subtract old value
-	c.data.Store((int64(t<<2) << 30) | int64(uint32(ema)))
+	c.ema = uint32(ema)
+	c.meta = int32(t) & math.MaxInt32
 }
 
 func (c *counter) count() {
@@ -83,35 +83,25 @@ func (c *counter) count() {
 
 // realtime calculates an estimated EMA at arbitrary point in time
 func (c *counter) realtime() uint32 {
-	data := c.data.Load()
-	for {
-		// should have used a mutex
-		if data >= 0 &&
-			c.data.CompareAndSwap(data, data^(-1<<63)) {
-			break
-		}
-		time.Sleep(time.Microsecond)
-		data = c.data.Load()
-	}
-	// ABA isn't a problem since nothing is updated
-	defer c.data.Store(data)
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	t := clock.Load()
-	ts := uint32(data>>32) & (math.MaxUint32 >> 2)
+	ts := uint32(c.meta) & math.MaxInt32
 	elapsed := t - ts
 	if elapsed == 0 {
-		return uint32(data)
+		return c.ema
 	}
 	n := elapsed / interval
 	// calculate last full period EMA
 	cnt := c.cnt.Load()
 	var ema float64
-	if data&(1<<62) == 1<<62 {
+	if c.meta < 0 {
 		if n < 1 {
 			return cnt * interval / elapsed
 		}
 		ema = float64(cnt)
 	} else {
-		ema = float64(uint32(data))
+		ema = float64(c.ema)
 	}
 	// chronology:
 	// last update -> cnt incr -> n empty periods
