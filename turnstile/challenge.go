@@ -145,7 +145,6 @@ func CheckCookie(w http.ResponseWriter, r *http.Request) (
 		Path:   "/",
 		Name:   sessionName,
 		Value:  newSessionCookie(),
-		Domain: r.Host,
 		MaxAge: int(cfg.SessionTTL.Val.Seconds()),
 	}
 	w.Header().Add("Set-Cookie", token.String())
