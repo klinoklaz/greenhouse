@@ -5,17 +5,20 @@ cache:
   # is 75% capacity if left unset or set as <= 0
   max_body: 225.00MB
 server:
-  # Corresponds to http.Server.Addr, isn't affected by
+  # Bind the server to this address, specifying only the
+  # port is equivalent to "0.0.0.0:port". Isn't affected by
   # reload
   listen_addr: :3456
-  # Corresponds to http.Server.IdleTimeout, values <= 0 are
-  # ignored. Isn't affected by reload
+  # Max wait time between 2 requests when using keep-alive
+  # connections, values <= 0 are ignored. Isn't affected by
+  # reload
   idle_timeout: 30s
-  # Corresponds to http.Server.ReadTimeout, values <= 0 are
-  # ignored. Isn't affected by reload
+  # Max time to receive a request, values <= 0 are ignored.
+  # This defends you against slowloris. Isn't affected by
+  # reload
   read_timeout: 30s
-  # Corresponds to http.Server.WriteTimeout, values <= 0
-  # are ignored. Isn't affected by reload
+  # Max time to send a response, values <= 0 are ignored.
+  # Isn't affected by reload
   write_timeout: 30s
   # Cancel request if upstream doesn't respond within this
   # duration, values <= 0 are ignored
@@ -34,11 +37,11 @@ log:
   location: stderr
 rules:
   # Map of [request host => upstream target]. This isn't a
-  # load balancer, it's only useful if you have multiple
-  # different websites. This field is ignored if target is
-  # set
+  # load balancer, it's only useful if you want to cache
+  # multiple different websites. This field is ignored if
+  # target is set
   targets: {}
-  # Set this if you don't need to deal with multiple hosts.
+  # Set this if you don't need to cache multiple websites.
   # This doesn't support complex rewriting, i.e. queries,
   # path, userinfo etc. are ignored
   target: ""
