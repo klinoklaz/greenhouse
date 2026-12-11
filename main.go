@@ -27,6 +27,10 @@ func main() {
 		"Generate or replicate config with specified format (json/yaml)")
 	flag.Parse()
 
+	if len(os.Args) < 2 {
+		flag.Usage()
+		return
+	}
 	if configDump != "" {
 		if configFile != "" {
 			config.LoadFile(configFile)
@@ -58,7 +62,7 @@ func main() {
 	defer func() { logger.Get().Sync() }()
 
 	if info, ok := debug.ReadBuildInfo(); ok {
-		logger.Get().Sugar().Infof("GREENHOUSE %s", info.Main.Version)
+		logger.Get().Sugar().Infof("Greenhouse %s", info.Main.Version)
 	}
 
 	if debugPort > 0 {
