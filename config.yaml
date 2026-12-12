@@ -59,9 +59,7 @@ rules:
   # related. The server detects common auth info such as
   # cookie and auth headers. When set to false, auth
   # headers are stripped from request to prevent sensitive
-  # or privileged content being cached. Note that some auth
-  # mechanisms like CSRF token validation may still break
-  # despite this option being turned on
+  # or privileged content being cached
   allow_auth: false
   # Whether to detect mobile UA and cache the responses
   # separately (don't add "User-Agent" to vary_headers)
