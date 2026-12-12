@@ -6,8 +6,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httputil"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -28,7 +30,7 @@ func ListenHTTP(exit <-chan util.Void) {
 	cfg := config.Server()
 	srv := &http.Server{
 		Addr:         cfg.ListenAddr,
-		Handler:      http.HandlerFunc(handleHTTP),
+		Handler:      http.HandlerFunc(handle),
 		IdleTimeout:  cfg.IdleTimeout.Val,
 		ReadTimeout:  cfg.ReadTimeout.Val,
 		WriteTimeout: cfg.WriteTimeout.Val,
@@ -47,14 +49,40 @@ func ListenHTTP(exit <-chan util.Void) {
 	})
 	defer wg.Wait()
 
-	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
+	var err error
+	// support UDS for nginx setup to reduce loopback overhead
+	if sock, ok := strings.CutPrefix(srv.Addr, "unix:"); ok {
+		srv.Addr = ""
+		err = listenUDS(srv, sock)
+	} else {
+		err = srv.ListenAndServe()
+	}
+	if err != http.ErrServerClosed {
 		logger.Get().Fatal("can not start http server", zap.Error(err))
 	}
 }
 
+func listenUDS(srv *http.Server, sock string) error {
+	if err := os.RemoveAll(sock); err != nil {
+		return fmt.Errorf("can't clean up stale sock file: %w", err)
+	}
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		l.Close()
+		os.Remove(sock)
+	}()
+	if err := os.Chmod(sock, 0666); err != nil {
+		return err
+	}
+	return srv.Serve(l)
+}
+
 var invalidHost = errors.New("invalid request host")
 
-func handleHTTP(w http.ResponseWriter, r *http.Request) {
+func handle(w http.ResponseWriter, r *http.Request) {
 	rules := config.Rules()
 	var err error
 	// don't display challenge for non-get requests
@@ -64,15 +92,15 @@ func handleHTTP(w http.ResponseWriter, r *http.Request) {
 	} else if r.Method != http.MethodGet &&
 		r.Method != http.MethodHead &&
 		r.Method != http.MethodOptions {
-		err = handleDirectHTTP(w, r, false)
+		err = handleDirect(w, r, false)
 	} else if rules.AllowAuth &&
 		(turnstile.Has3rdPartyCookie(r) ||
 			r.Header.Get("Authorization") != "" ||
 			r.URL.User != nil) {
-		err = handleDirectHTTP(w, r,
+		err = handleDirect(w, r,
 			r.Method == http.MethodGet)
 	} else {
-		err = handleCachedHTTP(w, r)
+		err = handleCached(w, r)
 	}
 
 	if err != nil &&
@@ -96,8 +124,8 @@ func handleHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// directHTTP bypasses the caching layer
-var directHTTP = httputil.ReverseProxy{
+// directRP bypasses the caching layer
+var directRP = httputil.ReverseProxy{
 	Director: func(r *http.Request) {
 		target := config.Rules().GetTarget(r.Host)
 		// this can happen in a reload transition
@@ -109,32 +137,28 @@ var directHTTP = httputil.ReverseProxy{
 	},
 }
 
-func serveDirectHTTP(w http.ResponseWriter, r *http.Request) (err error) {
-	defer func() {
-		if e := recover(); e != nil {
-			err = fmt.Errorf("direct proxy panic: %v", e)
-		}
-	}()
-	directHTTP.ServeHTTP(w, r)
-	return err
-}
-
-func handleDirectHTTP(
-	w http.ResponseWriter, r *http.Request, challenge bool) error {
+func handleDirect(w http.ResponseWriter, r *http.Request,
+	challenge bool) (err error) {
 	pass, err := turnstile.CheckCookie(w, r)
 	if pass {
-		return serveDirectHTTP(w, r)
+		defer func() {
+			if e := recover(); e != nil {
+				err = fmt.Errorf("can't forward request: %v", e)
+			}
+		}()
+		directRP.ServeHTTP(w, r)
+		return err
 	}
-	if challenge {
-		return errors.Join(err, turnstile.Challenge(w))
+	if !challenge {
+		w.WriteHeader(http.StatusUnauthorized)
+		return err
 	}
-	w.WriteHeader(http.StatusUnauthorized)
-	return err
+	return errors.Join(err, turnstile.Challenge(w))
 }
 
-// cachedHTTP forwards cache-miss requests to upstream
+// cachedRP forwards cache-miss requests to upstream
 // and stores the responses into cache pool
-var cachedHTTP = httputil.ReverseProxy{
+var cachedRP = httputil.ReverseProxy{
 	Director: func(r *http.Request) {
 		r.Header.Del("Authorization")
 		r.Header.Del("Cookie")
@@ -150,15 +174,10 @@ var cachedHTTP = httputil.ReverseProxy{
 		r.URL.Host = target.Host
 		r.URL.Scheme = target.Scheme
 	},
-	ModifyResponse: func(res *http.Response) error {
-		res.Header.Del("Set-Cookie")
-		res.Header.Del("Expires")
-		return nil
-	},
 }
 
-func handleCachedHTTP(w http.ResponseWriter, r *http.Request) (err error) {
-	key := keygenHTTP(r)
+func handleCached(w http.ResponseWriter, r *http.Request) (err error) {
+	key := keygen(r)
 	entry, state := cache.Get(key)
 	srv := config.Server()
 
@@ -195,14 +214,14 @@ func handleCachedHTTP(w http.ResponseWriter, r *http.Request) (err error) {
 		defer func() {
 			if e := recover(); e != nil {
 				cache.Commit(entry, key, false)
-				err = fmt.Errorf("cached proxy panic: %v", e)
+				err = fmt.Errorf("can't forward request: %v", e)
 			}
 		}()
-		cw := &cacheWriterHTTP{
+		cw := &cacheWriter{
 			w: w,
 			e: entry,
 		}
-		cachedHTTP.ServeHTTP(cw, r)
+		cachedRP.ServeHTTP(cw, r)
 		entry.Body = cw.buf.Bytes()
 
 		cache.Commit(entry, key, !cw.filtered && !cw.tooBig)
@@ -236,8 +255,8 @@ func handleCachedHTTP(w http.ResponseWriter, r *http.Request) (err error) {
 	return err
 }
 
-// keygenHTTP generates cache key from HTTP request info
-func keygenHTTP(r *http.Request) cache.Hash {
+// keygen generates cache key from HTTP request info
+func keygen(r *http.Request) cache.Hash {
 	rules := config.Rules()
 	h := xxh3.New128()
 	// from MDN docs: ...look for the string Mobi anywhere in
@@ -277,9 +296,9 @@ func keygenHTTP(r *http.Request) cache.Hash {
 	return h.Sum128()
 }
 
-// cacheWriterHTTP decorates http.ResponseWriter
+// cacheWriter decorates http.ResponseWriter
 // for copying upstream response into cache
-type cacheWriterHTTP struct {
+type cacheWriter struct {
 	w        http.ResponseWriter
 	e        *cache.Entry
 	buf      bytes.Buffer
@@ -289,12 +308,12 @@ type cacheWriterHTTP struct {
 }
 
 // (implements http.ResponseWriter)
-func (cw *cacheWriterHTTP) Header() http.Header {
+func (cw *cacheWriter) Header() http.Header {
 	return cw.w.Header()
 }
 
 // (implements http.ResponseWriter)
-func (cw *cacheWriterHTTP) Write(data []byte) (int, error) {
+func (cw *cacheWriter) Write(data []byte) (int, error) {
 	cw.buf.Write(data)
 	if !cw.tooBig && config.Cache().MaxBody.Lt(cw.buf.Len()) {
 		cw.tooBig = true
@@ -309,7 +328,7 @@ func (cw *cacheWriterHTTP) Write(data []byte) (int, error) {
 }
 
 // (implements http.ResponseWriter)
-func (d *cacheWriterHTTP) WriteHeader(statusCode int) {
+func (d *cacheWriter) WriteHeader(statusCode int) {
 	d.w.WriteHeader(statusCode)
 	if r := config.Rules(); len(r.StatusFilter) > 0 &&
 		!slices.Contains(r.StatusFilter, statusCode) {
@@ -317,5 +336,8 @@ func (d *cacheWriterHTTP) WriteHeader(statusCode int) {
 	}
 	d.e.StatusCode = statusCode
 	d.e.Header = d.w.Header().Clone()
-	d.e.Header.Del("Set-Cookie") // may contain turnstile cookies
+	d.e.Header.Del("Expires")
+	// didn't use ReverseProxy.ModifyResponse
+	// to filter headers because turnstile cookies bypasses it
+	d.e.Header.Del("Set-Cookie")
 }

@@ -6,8 +6,9 @@ cache:
   max_body: 225.00MB
 server:
   # Bind the server to this address, specifying only the
-  # port is equivalent to "0.0.0.0:port". Isn't affected by
-  # reload
+  # port is equivalent to "0.0.0.0:port". You can also
+  # specify a UDS path using "unix:/foo/bar.sock". Isn't
+  # affected by reload
   listen_addr: :3456
   # Max wait time between 2 requests when using keep-alive
   # connections, values <= 0 are ignored. Isn't affected by

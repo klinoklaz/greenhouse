@@ -66,7 +66,7 @@ server {
         fastcgi_param SCRIPT_FILENAME $document_root/$fastcgi_script_name;
     }
 }
-# Caching proxy
+# Cache proxy
 server {
     listen 80;
     root /var/www/html;
@@ -81,6 +81,7 @@ server {
         proxy_set_header Host $host;
         proxy_request_buffering off;
         proxy_redirect off;
+        # You can also make it listen on a unix socket for performance
         proxy_pass http://127.0.0.1:3456$request_uri;
     }
 }
